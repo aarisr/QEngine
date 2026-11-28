@@ -66,6 +66,40 @@ static void test_read_only_sibling_never_targeted() {
     EXPECT(!may_unlink_unreadable(true));
 }
 
+// [al0-0043] deadline-aware close flush: hottest first, a file starts only if it fits before the deadline
+static void test_flush_deadline() {
+    using namespace qe_archive_store;
+    // no deadline: every file starts, whatever the clock says
+    EXPECT(flush_may_start(1e9, 0, 1e9));
+    // the first file has no measured rate: it starts (estimate 0) while time is left
+    EXPECT(flush_estimate_s(1 << 30, 0, 0.0) == 0.0);
+    EXPECT(flush_may_start(100.0, 160.0, flush_estimate_s(1 << 30, 0, 0.0)));
+    // measured 2 GiB in 4 s: a 1 GiB file takes about 2 s
+    const double est = flush_estimate_s((size_t)1 << 30, (size_t)2 << 30, 4.0);
+    EXPECT(est > 1.99 && est < 2.01);
+    EXPECT(flush_may_start(150.0, 160.0, est));    // 152 <= 160: starts
+    EXPECT(!flush_may_start(159.0, 160.0, est));   // 161 > 160: skipped, the time budget is spent on hotter files
+    EXPECT(!flush_may_start(160.5, 160.0, 0.0));   // past the deadline: nothing new starts
+    // a queue of files at a known rate (1 GiB/s), hottest first: those that fit run, the rest are skipped
+    const size_t gib = (size_t)1 << 30;
+    std::vector<size_t> sizes = {2 * gib, 3 * gib, 1 * gib, 4 * gib, 1 * gib};
+    double now = 0, deadline = 6.5;
+    size_t written = 0, started = 0;
+    std::vector<int> ran;
+    for (size_t i = 0; i < sizes.size(); i++) {
+        const double e = flush_estimate_s(sizes[i], written, now);
+        if (!flush_may_start(now, deadline, e)) continue;
+        ran.push_back((int)i);
+        now += (double)sizes[i] / gib;  // 1 GiB/s
+        written += sizes[i];
+        started++;
+    }
+    // file 0 (2 s) runs without a rate; file 1 (3 s, ends 5.0) fits; file 2 (1 s, ends 6.0) fits; file 3 (4 s) does
+    // not; file 4 (1 s, ends 7.0) does not fit 6.5 either: nothing runs past the deadline
+    EXPECT((ran == std::vector<int>{0, 1, 2}));
+    EXPECT(now <= deadline);
+}
+
 static void test_reset_objects() {
     TieredStore s;
     const int64_t now = 1000000;
@@ -175,6 +209,7 @@ static void test_sibling_rescan_delta() {
 }
 
 int main() {
+    test_flush_deadline();
     const std::string ram = mkdtemp_dir("ram"), nvme = mkdtemp_dir("nvme");
     EXPECT(!ram.empty() && !nvme.empty());
     int64_t now = 1000000;

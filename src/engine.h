@@ -189,7 +189,9 @@ public:
     void persist();
     // Persist the hottest archived checkpoints first, up to `max_bytes`, to the writable tiers: tier < 0 fills the
     // tiers in order (RAM into its free room, NVMe with LRU eviction), tier >= 0 only that tier (evicting its LRU).
-    size_t flush_archives(size_t max_bytes, int tier = -1);
+    // deadline_s > 0 ([al0-0043]): no file starts that would not finish in time, and the file in progress at the
+    // deadline is cancelled (its .tmp removed); every completed file stays restorable.
+    size_t flush_archives(size_t max_bytes, int tier = -1, double deadline_s = 0);
     // Session identity of the next start (like set_steering): x-session-hash as a 64-bit value (0: none) and the
     // TTL in seconds (<= 0: no expiry). Sticky until the next call; every start tags its slot with it.
     void set_session(unsigned long long session, long long ttl_s) { cur_session_ = session, cur_ttl_s_ = ttl_s; }
@@ -782,6 +784,7 @@ private:
     void disk_init();
     void disk_enqueue(KvArchive& a, int tier);
     void disk_wait_idle();
+    bool disk_wait_idle_until(double until_s);  // [al0-0043] false: still busy at until_s (vnow_s clock)
     void disk_writer();
     std::string model_dir_, fingerprint_, disk_dir_;  // disk_dir_: the first writable tier (non-empty: a store exists)
     qe_archive_store::TieredStore store_;
