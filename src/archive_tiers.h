@@ -77,6 +77,15 @@ inline bool superseded_in_session(const std::vector<View>& v, size_t i) {
 // arm's file (QE_DISK_CACHE_READ_DIRS, read-only) is dropped from this arm's index but never unlinked: the other arm
 // owns it, and a bad read here may be a torn mapping, not a bad file.
 inline bool may_unlink_unreadable(bool read_only) { return !read_only; }
+
+// [al0-0043] deadline-aware close flush (bead gpu-scheduler-bffc). Files go hottest first; a file starts only if its
+// estimated write time fits before the deadline, so the time budget is spent on the most probable reuse and the rest is
+// skipped. est: the write rate measured so far in this flush (0 = unknown, the first file always starts).
+inline double flush_estimate_s(size_t bytes, size_t written, double elapsed_s) {
+    if (written == 0 || elapsed_s <= 0) return 0.0;
+    return (double)bytes * elapsed_s / (double)written;
+}
+inline bool flush_may_start(double now, double deadline, double est_s) { return deadline <= 0 || now + est_s <= deadline; }
 inline std::vector<size_t> older_in_session(const std::vector<View>& v, size_t keep) {
     std::vector<size_t> r;
     if (v[keep].session)

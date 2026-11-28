@@ -3394,6 +3394,13 @@ void Engine::disk_wait_idle() {
     disk_cv_.wait(l, [&] { return disk_q_.empty() && disk_busy_ == 0; });
 }
 
+bool Engine::disk_wait_idle_until(double until_s) {
+    const auto until = std::chrono::steady_clock::time_point(
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(until_s)));
+    std::unique_lock<std::mutex> l(disk_mu_);
+    return disk_cv_.wait_until(l, until, [&] { return disk_q_.empty() && disk_busy_ == 0; });
+}
+
 // Bring a disk-only archive back into host memory. false: unreadable (the entry is dropped by
 // the caller).
 bool Engine::archive_load(KvArchive& a) {
@@ -3765,7 +3772,7 @@ int Engine::rescan_sibling_dirs() {
 
 // Persist the hottest archived checkpoints first, respecting the per-flush byte budget. Per session only the latest
 // checkpoint is written; once its file is complete the session's older files go (latest only).
-size_t Engine::flush_archives(size_t max_bytes, int tier) {
+size_t Engine::flush_archives(size_t max_bytes, int tier, double deadline_s) {
     if (disk_dir_.empty() || max_bytes == 0 || tier >= store_.tiers()) return 0;
     finish();
     archive_gc();
@@ -3790,9 +3797,18 @@ size_t Engine::flush_archives(size_t max_bytes, int tier) {
     size_t planned = 0, written = 0;
     const bool was_persisting = persisting_;
     persisting_ = true;
+    const double t0 = vnow_s(), until = deadline_s > 0 ? t0 + deadline_s : 0;  // [al0-0043]
+    size_t files = 0, skipped = 0, skipped_bytes = 0;
     for (KvArchive* a : hottest) {
         FilePlan plan;
         if (!file_plan(*a, plan) || !qe_archive_store::fits(max_bytes, planned, plan.total)) continue;
+        const double now = vnow_s();
+        if (until > 0 &&
+            !qe_archive_store::flush_may_start(now, until, qe_archive_store::flush_estimate_s(plan.total, written, now - t0))) {
+            skipped++;
+            skipped_bytes += plan.total;
+            continue;
+        }
         // all tiers: the first one with free room (RAM first), else the last tier with LRU eviction
         int t = tier;
         if (t < 0) {
@@ -3802,11 +3818,18 @@ size_t Engine::flush_archives(size_t max_bytes, int tier) {
         }
         disk_enqueue(*a, t);
         if (a->path.empty()) continue;
-        disk_wait_idle();  // let statvfs observe this write before checking the next NVMe object
+        // let statvfs observe this write before checking the next NVMe object; at the deadline the file in progress is
+        // cancelled (the writer stops between pieces and removes its .tmp), the next wait sees the writer idle
+        if (until > 0 && !disk_wait_idle_until(until) && a->disk) {
+            std::lock_guard<std::mutex> l(a->disk->mu);
+            a->disk->cancel = true;
+        }
+        disk_wait_idle();
         if (arch_file_ready(*a)) {
             const size_t bytes = a->file_bytes();
             planned += bytes;
             written += bytes;
+            files++;
             drop_covered(a->sk, a->toks.data(), a->n, a->born, false, a);
             disk_flush_covered();
             if (a->session) {  // latest checkpoint only: the session's older files, once this one is complete
@@ -3815,11 +3838,19 @@ size_t Engine::flush_archives(size_t max_bytes, int tier) {
                 for (size_t k : qe_archive_store::older_in_session(v, view_index(a))) old.push_back(std::next(archives_.begin(), k));
                 for (auto it : old) drop_archive(it);
             }
-        } else if (a->disk && a->disk->done && !a->disk->ok) {
-            disk_forget(*a);
+        } else {
+            if (until > 0) {
+                skipped++;
+                skipped_bytes += plan.total;
+            }
+            if (a->disk && a->disk->done && !a->disk->ok) disk_forget(*a);
         }
     }
     persisting_ = was_persisting;
+    if (until > 0)
+        printf("archive flush: %zu files / %.2f GiB written, %zu / %.2f GiB skipped at the %.0f s deadline (%.1f s used)\n",
+               files, written / 1073741824.0, skipped, skipped_bytes / 1073741824.0, deadline_s, vnow_s() - t0),
+            fflush(stdout);
     return written;
 }
 
