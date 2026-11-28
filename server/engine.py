@@ -75,6 +75,7 @@ SIGS = {
     "qe_num_archives": (c_int, [c_void_p]),
     "qe_archive_flush": (c_i64, [c_void_p, c_i64]),
     "qe_archive_flush_tier": (c_i64, [c_void_p, c_i64, c_int]),
+    "qe_archive_flush_until": (c_i64, [c_void_p, c_i64, c_int, ctypes.c_double]),
     "qe_set_session": (None, [c_void_p, ctypes.c_uint64, c_i64]),
     "qe_archive_delete_session": (c_i64, [c_void_p, ctypes.c_uint64]),
     "qe_archive_gc": (c_int, [c_void_p]),
@@ -641,9 +642,12 @@ class Engine(SteeringMixin):  # + steer_info / set_steering / capture (server/st
         if "qe_persist" in self.fns:
             self.lib.qe_persist(self.h)
 
-    def flush_archives(self, max_bytes, tier=-1):
+    def flush_archives(self, max_bytes, tier=-1, deadline_s=0.0):
         """Persist up to max_bytes from the hottest archived checkpoints to the writable tiers (tier -1: RAM first,
-        then NVMe; else only that tier index)."""
+        then NVMe; else only that tier index). deadline_s > 0 ([al0-0043]): stop starting files that would not finish
+        in time and cancel the one in progress at the deadline."""
+        if deadline_s > 0 and "qe_archive_flush_until" in self.fns:
+            return self.lib.qe_archive_flush_until(self.h, int(max_bytes), int(tier), float(deadline_s))
         if "qe_archive_flush_tier" in self.fns:
             return self.lib.qe_archive_flush_tier(self.h, int(max_bytes), int(tier))
         return self.lib.qe_archive_flush(self.h, int(max_bytes)) if "qe_archive_flush" in self.fns else 0

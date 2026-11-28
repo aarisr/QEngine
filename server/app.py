@@ -977,6 +977,20 @@ def request_prio_of(headers_get):
     return 1 if v and v.strip().lower() in CLS_PRIO else 0
 
 
+FLUSH_DEADLINE_MAX_S = 3600  # [al0-0043] upper bound of the flush endpoint's deadline_s
+
+
+def flush_deadline_of(body):
+    """[al0-0043] The flush request's optional deadline_s: (seconds, None), 0.0 when absent; (None, error) when it is
+    not a number in (0, FLUSH_DEADLINE_MAX_S]."""
+    d = body.get("deadline_s")
+    if d is None:
+        return 0.0, None
+    if isinstance(d, bool) or not isinstance(d, (int, float)) or not 0 < d <= FLUSH_DEADLINE_MAX_S:
+        return None, f"deadline_s must be a number in (0, {FLUSH_DEADLINE_MAX_S}]"
+    return float(d), None
+
+
 def request_class_of(headers_get):
     """The request's scheduling class from the x-request-class header: 1 (background) for 'background'
     (case-insensitive, stripped), 0 (interactive) for a missing or unknown value."""
@@ -4308,11 +4322,14 @@ def build_app(gen: Generator, args):
         which = body.get("tier", "all")
         if which not in ("all", "ram", "nvme"):
             return JSONResponse({"error": "tier must be all, ram or nvme"}, status_code=400)
+        deadline_s, bad = flush_deadline_of(body)
+        if bad:
+            return JSONResponse({"error": bad}, status_code=400)
         result = {}
 
         def flush():
             t = -1 if which == "all" else gen.engine.tier_index(which)
-            result["bytes"] = 0 if (t < 0 and which != "all") else gen.engine.flush_archives(max_bytes, t)
+            result["bytes"] = 0 if (t < 0 and which != "all") else gen.engine.flush_archives(max_bytes, t, deadline_s)
 
         await asyncio.to_thread(gen.run_on_engine, flush)
         return {"tier": which, "written_bytes": result.get("bytes", 0), "tiers": gen.engine.tier_stats()}
