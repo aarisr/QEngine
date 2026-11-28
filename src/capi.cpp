@@ -351,6 +351,9 @@ int qe_num_tiers(void* e) { return ((Engine*)e)->num_tiers(); }
 const char* qe_tier_name(void* e, int i) { return ((Engine*)e)->tier_name(i); }
 int qe_tier_info(void* e, int i, double* out) { return ((Engine*)e)->tier_info(i, out) ? 1 : 0; }
 void qe_persist(void* e) { ((Engine*)e)->persist(); }
+long long qe_archive_flush_until(void* e, long long max_bytes, int tier, double deadline_s) {  // [al0-0043]
+    return max_bytes > 0 ? (long long)((Engine*)e)->flush_archives((size_t)max_bytes, tier, deadline_s) : 0;
+}
 long long qe_archive_flush(void* e, long long max_bytes) {
     return max_bytes > 0 ? (long long)((Engine*)e)->flush_archives((size_t)max_bytes) : 0;
 }
