@@ -150,6 +150,10 @@ assert 'qengine_queued_by_class{class="interactive"} 2' in p, p
 assert 'qengine_queued_by_class{class="background"} 1' in p
 assert "# TYPE qengine_queued_by_class gauge" in p
 assert "qengine_queued_requests 3" in p
+# [al0-0044] requests by class: 2 interactive (user, odd = unknown class) and 1 background so far
+assert 'qengine_requests_by_class_total{class="interactive"} 2' in p, p
+assert 'qengine_requests_by_class_total{class="background"} 1' in p
+assert "# TYPE qengine_requests_by_class_total counter" in p
 assert "qengine_active_sequences 0" in p
 
 # a background request admitted leaves the background bucket, stays in jobs[] with its class

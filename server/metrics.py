@@ -54,6 +54,7 @@ class Metrics:
         self.hist = collections.deque(maxlen=600)  # 1 s buckets, last 10 min
         self.cur = self._bucket(int(self.t0))
         self.jobs = {}  # id -> live info (queued / prefill / decode)
+        self.requests_by_class = {"interactive": 0, "background": 0}  # [al0-0044] since this process started
         # [al0-0042] queue wait (enqueue -> prefill start) per class: a Prometheus histogram
         self.qwait = {c: [0] * (len(QWAIT_BUCKETS) + 1) + [0.0] for c in ("interactive", "background")}
         self.last_done = collections.deque(maxlen=12)
@@ -86,6 +87,9 @@ class Metrics:
                                   "t_q": time.time(), "gen": 0, "cached": 0, "slot": -1,
                                   "ev": collections.deque()}  # (t, tokens) of its steps, last 10 s
             self.session["requests"] += 1
+            # [al0-0044] per-class request counter (this process); idle detection counts interactive only
+            k = cls if cls in ("interactive", "background") else "interactive"
+            self.requests_by_class[k] = self.requests_by_class.get(k, 0) + 1
             self.session["images"] += images
             self.session["image_tokens"] += image_tokens
 
@@ -414,6 +418,14 @@ class Metrics:
         m("cached_tokens_total", se["cached_tokens"], "prompt tokens served from the cache", "counter")
         m("prefill_tokens_total", se["prefill_tokens"], "prompt tokens computed", "counter")
         m("requests_total", se["requests"], "requests since start", "counter")
+        # [al0-0044] the same requests split by x-request-class (priority counts as interactive), since this
+        # process started; the persisted total above is unchanged
+        out.append("# HELP qengine_requests_by_class_total requests by request class since this process started\n"
+                   "# TYPE qengine_requests_by_class_total counter")
+        with self.lock:
+            byc = dict(self.requests_by_class)
+        for c in ("interactive", "background"):
+            out.append(f'qengine_requests_by_class_total{{class="{c}"}} {byc.get(c, 0)}')
         m("thinking_tokens_total", se["think_tokens"], "reasoning tokens generated (requests under the think-budget controller)", "counter")
         m("reply_end_snapshots_total", se["reply_end_snapshots"],
           "Qwen3.8-27B reply-end DeltaNet snapshots saved", "counter")
