@@ -3403,22 +3403,7 @@ bool Engine::disk_wait_idle_until(double until_s) {
 
 // Bring an archive into host memory; false: unreadable (the entry is dropped by the caller).
 bool Engine::archive_load(KvArchive& a) {
-    auto count_restore = [&](bool disk) {
-        const size_t hits = restore_hits_.fetch_add(1, std::memory_order_relaxed) + 1;
-        restore_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
-        if (a.disk_readonly) {
-            restore_sibling_hits_.fetch_add(1, std::memory_order_relaxed);
-            restore_sibling_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
-            (disk ? restore_sibling_disk_hits_ : restore_sibling_ram_hits_).fetch_add(1, std::memory_order_relaxed);
-            (disk ? restore_sibling_disk_tokens_ : restore_sibling_ram_tokens_).fetch_add((size_t)a.n, std::memory_order_relaxed);
-        } else {
-            restore_own_hits_.fetch_add(1, std::memory_order_relaxed);
-            restore_own_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
-            (disk ? restore_own_disk_hits_ : restore_own_ram_hits_).fetch_add(1, std::memory_order_relaxed);
-            (disk ? restore_own_disk_tokens_ : restore_own_ram_tokens_).fetch_add((size_t)a.n, std::memory_order_relaxed);
-        }
-        return hits;
-    };
+    auto count_restore = [&](bool disk) { return restore_.count_restore(disk, a.disk_readonly, (size_t)a.n); };
     if (a.ram) {
         count_restore(false);
         return true;
