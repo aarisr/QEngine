@@ -2063,6 +2063,7 @@ void Worker::alloc_state() {
     dec_.R2 = (float*)dalloc((size_t)MAXM * RW * 4);
     if (has_mtp_) dec_.Rm2 = (float*)dalloc((size_t)MAXM * RW * 4);
     const int mch = pfbn_ / PFM + PFSEG_MAX;  // chunks of a batch: prefill_multi cuts every segment's last chunk short
+    cpos_chunks_ = mch;
     cposd_ = (int*)dalloc((size_t)2 * mch * 4);
     {  // prefill collectives: the highest priority, so their few blocks get SMs ahead of the queued blocks of the
        // compute kernels they overlap (default priority: an all-reduce waited for MoE / GEMM blocks to retire)
@@ -4643,7 +4644,7 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                     if (qnan) {
                         if (!qnan_rec_) { CUDA_CHECK(cudaHostAlloc((void**)&qnan_rec_, 4096 * 16, cudaHostAllocMapped)); memset(qnan_rec_, 0, 4096 * 16); }
                         if (qnan_n_ < 4096) {
-                            qnan_meta_.push_back({li, cposh_[2 * (int)(posd_ - cposd_) / 2]});
+                            qnan_meta_.push_back({li, staged_pos(curpos_)});
                             k_qnan<<<64, 256, 0, st_>>>(qb, xqpr_[p_.rank], xqseq_, p_.ngpu, p_.rank, mr, qper(p_), q16, attn_x_, qnan_rec_ + 4 * qnan_n_);
                             qnan_n_++;
                         }
@@ -4682,7 +4683,7 @@ void Worker::qsa(Layer& L, int li, int pos, int m) {
                     const float e = __builtin_bit_cast(float, h[0]);
                     if (e > 2e-2f && nrep++ < 12) {
                         fprintf(stderr, "[qpf_cmp] rank %d layer %d chunk pos %d: max rel err %.3g, %u (row, head) > 2e-2:", p_.rank, li,
-                                cposh_[2 * (int)(posd_ - cposd_) / 2], e, h[1]);
+                                staged_pos(curpos_), e, h[1]);
                         for (unsigned k = 0; k < std::min(h[1], 16u); k++) fprintf(stderr, " %u/%u", h[4 + k] / 32, h[4 + k] % 32);
                         fprintf(stderr, "\n");
                     }
