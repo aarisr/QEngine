@@ -73,6 +73,13 @@ void qe_set_lookahead(void* e, int on);      // 0 while another prompt's chunks 
 // the server's vision encoder launches between engine jobs (1 take, 0 give back the driver gate; Flash-Next, 27B): with
 // --vision CUDA module loading is LAZY and a first launch can synchronize the context while collectives spin
 int qe_drv_gate(int on);
+// ignore_eos (benchmarks): steps of the slot accept rows past an EOS (GLM; the engine resets it when the slot is released)
+void qe_set_ignore_eos(void* e, int slot, int on);
+// a finished answer (token ids) into the global lookup corpus (FLASH_CORPUS; drafts across requests)
+void qe_lookup_corpus(void* e, const int* ids, int n);
+// fn(reason) runs on an engine thread (at most QE_EXIT_HOOK_S seconds) right before the engine ends the process on a fatal
+// error (a stall, a CUDA error) so the server can fail its open requests; it must not call into the engine
+void qe_set_exit_hook(void (*f)(const char*));
 
 // ======================================================= TIER 2 "chunked": prefill in chunks (all or none)
 // start_begin returns the slot (< 0: no room); then prefill_more[_slot] until it returns 1, then
@@ -109,6 +116,7 @@ void qe_set_class(void* e, int slot, int cls);      // request class 0 interacti
 int qe_num_pinned(void* e);
 int qe_last_copied(void* e);        // prompt tokens of the last start copied from another slot
 int qe_last_from_archive(void* e);  // last start restored from the host archive
+int qe_snapshot_reply_end(void* e, int slot);  // save the DeltaNet state at this completed reply's end (Qwen3.8-27B); 1 = saved
 
 // ======================================================= TIER 5 "archive": host / disk archive (all or none)
 int qe_archive_more(void* e, long long budget);  // archive idle slots, ~budget bytes/GPU; 1 = nothing left
@@ -118,12 +126,25 @@ void qe_persist(void* e);
 int qe_num_archives(void* e);
 int qe_num_disk_archives(void* e);
 int qe_disk_flush(void* e, double seconds);  // optional (Flash-Next): wait for the queued disk cache files; 1 = all written
+long long qe_archive_flush(void* e, long long max_bytes);  // persist the hottest archived checkpoints up to max_bytes; the bytes written
+long long qe_archive_flush_tier(void* e, long long max_bytes, int tier);  // the same to only that tier (tier < 0: RAM first, then NVMe)
+long long qe_archive_flush_until(void* e, long long max_bytes, int tier, double deadline_s);  // the same, no file starts that would not finish by the deadline
+void qe_set_session(void* e, unsigned long long session, long long ttl_s);  // tag the next start's conversation with session (0: none) and a TTL (seconds; <= 0: no expiry)
+long long qe_archive_delete_session(void* e, unsigned long long session);  // drop the session's archives (memory copies and files); the bytes freed
+int qe_archive_gc(void* e);  // drop the archives whose TTL ran out; the archives dropped
+int qe_num_tiers(void* e);  // writable archive tiers (0: this engine has no store)
+const char* qe_tier_name(void* e, int i);  // name of tier i ("ram", "nvme")
+int qe_tier_info(void* e, int i, double* out);  // out[4] = {bytes, objects, evictions, cap} of tier i; 1 = valid, 0 = out of range
 
 // ======================================================= TIER 6 "monitor" (all or none; dashboard)
 void qe_slot_info(void* e, int i, long long* out);  // {offset, capacity, cached tokens, active, last use, prio}
 void qe_archive_info(void* e, double* out);         // {ram n, ram bytes, disk n, disk bytes, pinned bytes, pinned used}
 void qe_pool_counters(void* e, long long* out);     // {grow, move, evict}
 void qe_background_pause_stats(void* e, long long* count, double* seconds);
+int qe_par_info(void* e, char* buf, int n);  // the parallel mode of the run (FLASH_PAR) as JSON (mode, probe, model estimates; mode B adds its prompt counters); bytes written, -1 too small
+int qe_graph_info(void* e, char* buf, int n);  // the cached CUDA graphs per card as JSON (estimated / peak MB, budget FLASH_GRAPH_MB, destroyed, OOMs, eager fallbacks); safe while running
+long long qe_fault_count(void* e);  // NaN guard faults so far (each failed one request)
+int qe_slot_fault(void* e, int slot, char* buf, int n);  // the slot's NaN guard message (at most n bytes); 1 = read (cleared on read), 0: none
 
 // ======================================================= TIER 7 "stops": exact stop-sequence cut (all or none)
 void qe_watch_stops(void* e, int slot, int on);  // keep next-step drafts (qe_drafts) and the undo of the last step
@@ -177,6 +198,10 @@ void qe_draft_stats(void* e, int slot, long long* out);
 // verified, block drafts accepted, shared MTP verifications, MTP drafts verified, MTP drafts accepted, MTP drafts an even
 // split would have verified, plans}; the server's /metrics exports them (27B only; absent in other engine libraries)
 void qe_adapt_stats(void* e, long long* out);
+void qe_restore_stats(void* e, long long* hits, long long* tokens);  // archive restore counters since the start: total hits and tokens
+void qe_restore_stats_by_source(void* e, long long* own_hits, long long* own_tokens, long long* sib_hits, long long* sib_tokens);  // the same split own vs sibling arm
+void qe_restore_stats_by_source_tier(void* e, long long* own_ram_hits, long long* own_ram_tokens, long long* own_disk_hits, long long* own_disk_tokens, long long* sib_ram_hits, long long* sib_ram_tokens, long long* sib_disk_hits, long long* sib_disk_tokens);  // the same split by source (own / sibling) and tier (ram / disk)
+void qe_sibling_stats(void* e, long long* indexed, long long* rescans);  // the sibling (read-only) store: archives indexed, idle rescans done
 
 #ifdef __cplusplus
 }
