@@ -3401,10 +3401,28 @@ bool Engine::disk_wait_idle_until(double until_s) {
     return disk_cv_.wait_until(l, until, [&] { return disk_q_.empty() && disk_busy_ == 0; });
 }
 
-// Bring a disk-only archive back into host memory. false: unreadable (the entry is dropped by
-// the caller).
+// Bring an archive into host memory; false: unreadable (the entry is dropped by the caller).
 bool Engine::archive_load(KvArchive& a) {
-    if (a.ram) return true;
+    auto count_restore = [&](bool disk) {
+        const size_t hits = restore_hits_.fetch_add(1, std::memory_order_relaxed) + 1;
+        restore_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
+        if (a.disk_readonly) {
+            restore_sibling_hits_.fetch_add(1, std::memory_order_relaxed);
+            restore_sibling_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
+            (disk ? restore_sibling_disk_hits_ : restore_sibling_ram_hits_).fetch_add(1, std::memory_order_relaxed);
+            (disk ? restore_sibling_disk_tokens_ : restore_sibling_ram_tokens_).fetch_add((size_t)a.n, std::memory_order_relaxed);
+        } else {
+            restore_own_hits_.fetch_add(1, std::memory_order_relaxed);
+            restore_own_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
+            (disk ? restore_own_disk_hits_ : restore_own_ram_hits_).fetch_add(1, std::memory_order_relaxed);
+            (disk ? restore_own_disk_tokens_ : restore_own_ram_tokens_).fetch_add((size_t)a.n, std::memory_order_relaxed);
+        }
+        return hits;
+    };
+    if (a.ram) {
+        count_restore(false);
+        return true;
+    }
     if (a.path.empty()) return false;
     {
         std::unique_lock<std::mutex> l(a.disk->mu);
@@ -3450,15 +3468,7 @@ bool Engine::archive_load(KvArchive& a) {
     ram_make_room(a.total, a.prio);
     a.ram = bufs;
     archive_used_ += a.total;
-    const size_t hits = disk_restore_hits_.fetch_add(1, std::memory_order_relaxed) + 1;
-    disk_restore_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
-    if (a.disk_readonly) {
-        disk_restore_sibling_hits_.fetch_add(1, std::memory_order_relaxed);
-        disk_restore_sibling_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
-    } else {
-        disk_restore_own_hits_.fetch_add(1, std::memory_order_relaxed);
-        disk_restore_own_tokens_.fetch_add((size_t)a.n, std::memory_order_relaxed);
-    }
+    const size_t hits = count_restore(true);
     if (pool_log_ || hits <= 3) printf("disk cache restore hit %zu: %d tokens\n", hits, a.n), fflush(stdout);
     return true;
 }
