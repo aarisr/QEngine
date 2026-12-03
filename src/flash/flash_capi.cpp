@@ -12,6 +12,7 @@
 #include "ngram_ahead.h"
 #include "kv_arith.h"
 #include "../pool_order.h"
+#include "../archive_tier_budget.h"
 #include "../kernels/watchdog.cuh"
 
 #include "live_prefix.h"
@@ -1497,8 +1498,8 @@ struct FE {
     // pinned bytes + MemAvailable - margin on top of what it holds); logged while it caps the budget
     qe_hostmem::CapLog cap_log;
     size_t eff_budget() {
-        size_t used = aused(), cap = std::min(budget, used + hpool.pinned_free() + qe_hostmem::headroom());
-        if (qe_memp::holding() && press_cap != SIZE_MAX) cap = std::min(cap, press_cap);  // (pressure: no growth)
+        size_t used = aused(), cap = qe_archive_tier::ram_cap(budget, used, hpool.pinned_free(),
+                                                               qe_hostmem::headroom(), qe_memp::holding(), press_cap);
         if (cap < budget) {
             if (cap_log.due(cap / 1e9))
                 fprintf(stderr, "[qflash] archive: host memory low, budget capped at %.1f of %.1f GB (%.1f GB used, "

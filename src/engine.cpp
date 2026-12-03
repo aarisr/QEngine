@@ -4,6 +4,7 @@
 #include "engine.h"
 #include "archive_map.h"
 #include "archive_store_policy.h"
+#include "archive_tier_budget.h"
 #include "drv_gate.h"
 #include "idle_poll.h"
 #include "kernels/watchdog.cuh"
@@ -1006,8 +1007,7 @@ void Engine::plan_slots(int main_cap) {
 int Engine::round_cap(int need) const {  // headroom so that a growing conversation moves rarely
     static const size_t head = env_ll("QE_POOL_HEADROOM", 4096);  // 16384 left 32 regions larger than a 2-GPU pool
     static const double frac = env_double("QE_POOL_GROW_FRAC", 0.25);
-    const size_t want = ((size_t)need + head + (size_t)(need * frac) + 255) / 256 * 256;
-    return (int)std::max<size_t>(need, std::min<size_t>(want, max_ctx_));
+    return qe_pool_budget::round_cap(need, head, frac, max_ctx_);
 }
 
 // The least a region grows to when the pool is tight: need plus a floor of headroom (QE_POOL_MIN_HEAD,
@@ -1016,8 +1016,7 @@ int Engine::round_cap(int need) const {  // headroom so that a growing conversat
 // chunks no longer than the growth) and drops its CUDA graphs (an agent session fell from 150 to 10 tok/s at 75K).
 int Engine::min_cap(int need) const {
     static const size_t head = env_ll("QE_POOL_MIN_HEAD", 2048);
-    const size_t want = ((size_t)need + std::max<size_t>(head, (size_t)need / 16) + 255) / 256 * 256;
-    return (int)std::max<size_t>(need, std::min<size_t>(want, max_ctx_));
+    return qe_pool_budget::min_cap(need, head, max_ctx_);
 }
 
 size_t Engine::free_after(int s) const {
@@ -1690,14 +1689,10 @@ static size_t admit_headroom() {
     return ah;
 }
 
-// headroom of a running sequence: admit_headroom(), but no more than its reply can still grow (the first set_limit after
-// its start, Seq::rlim: the request's max_tokens, never a later temporary step cap) plus a margin of 1024 tokens; room_or_pause covers growth past it. With 32 slots on 2 cards the 8,192
-// rows per sequence capped the seats that fill ( part B). QE_ADMIT_BY_LIMIT=0: always admit_headroom
-static size_t seq_headroom(size_t ah, int pos, int end) {
+// Headroom and rows reserved per running sequence at admission. QE_ADMIT_BY_LIMIT=0 uses full admit_headroom().
+static size_t seat_rows(int pos, int split, int rlim, size_t ah, int max_ctx) {
     static const bool by_limit = env_int("QE_ADMIT_BY_LIMIT", 1) != 0;
-    if (!by_limit || end <= 0) return ah;
-    const size_t left = end > pos ? (size_t)(end - pos) : 0;
-    return std::min(ah, left + 1024);
+    return qe_pool_budget::seat_rows(pos, split, rlim, ah, by_limit, max_ctx);
 }
 
 bool Engine::pause_for(int n, int cls) {
@@ -1716,7 +1711,7 @@ bool Engine::pause_for(int n, int cls) {
         if (!q.active) slot = true;
         else if (pf_of(i)) used += units_of(q);
         else if (!q.paused) {
-            const size_t u = units(std::min<size_t>((size_t)q.pos - q.split + seq_headroom(ah, q.pos, q.rlim), max_ctx_));
+            const size_t u = units(seat_rows(q.pos, q.split, q.rlim, ah, max_ctx_));
             used += u;
             int older_background = 0;
             if (q.cls == qe_pool::kClassBackground)
@@ -1731,7 +1726,7 @@ bool Engine::pause_for(int n, int cls) {
         }
     }
     for (auto& p : pres_) used += units(p.n);
-    const size_t need = units(std::min<size_t>((size_t)n + ah, max_ctx_));
+    const size_t need = qe_pool_budget::requested_units(n, ah, max_ctx_, slack_);
     if (!slot) return false;
     if (used + need <= pool_tokens_) return true;
     std::stable_sort(vs.begin(), vs.end(), [&](const V& a, const V& b) {
@@ -1780,13 +1775,12 @@ bool Engine::can_admit(int n) {
         else if (pf_of(i)) used += units_of(q);  // its region already holds the whole prompt
         else if (q.paused) {
             if (qe_pool::paused_room_reserved(q.cls))  // [al0-0041] a paused background sequence holds no room
-                used += units(std::min<size_t>((size_t)paused_.at(i).pos - q.split +
-                                               seq_headroom(ah, paused_.at(i).pos, q.rlim), max_ctx_));  // resumes first
+                used += units(seat_rows(paused_.at(i).pos, q.split, q.rlim, ah, max_ctx_));  // resumes first
         }
-        else used += units(std::min<size_t>((size_t)q.pos - q.split + seq_headroom(ah, q.pos, q.rlim), max_ctx_));
+        else used += units(seat_rows(q.pos, q.split, q.rlim, ah, max_ctx_));
     }
     for (auto& p : pres_) used += units(p.n);
-    const size_t need = used + units(std::min<size_t>((size_t)n + ah, max_ctx_));
+    const size_t need = used + qe_pool_budget::requested_units(n, ah, max_ctx_, slack_);
     if (slot && n <= max_ctx_ && need > pool_tokens_ && pool_tokens_ < pool_tokens0_)
         pool_regrow_now(need);  // (a pool shrunk under VRAM pressure: back first, as far as the memory is free again)
     return slot && n <= max_ctx_ && need <= pool_tokens_;
@@ -2421,8 +2415,8 @@ void Engine::prefix_gone(const KvArchive& p) {
 }
 
 size_t Engine::ram_budget() {
-    size_t cap = std::min(archive_budget_, archive_used_ + hpool_.pinned_free() + qe_hostmem::headroom());
-    if (qe_memp::holding() && press_cap_ != SIZE_MAX) cap = std::min(cap, press_cap_);  // (pressure: no growth)
+    size_t cap = qe_archive_tier::ram_cap(archive_budget_, archive_used_, hpool_.pinned_free(),
+                                          qe_hostmem::headroom(), qe_memp::holding(), press_cap_);
     if (cap < archive_budget_) {
         if (cap_log_.due(cap / 1e9))
             printf("archive: host memory low, budget capped at %.1f of %.1f GB (%.1f GB used, MemAvailable %.1f GB, "
@@ -2625,10 +2619,9 @@ bool Engine::ram_make_room(size_t need, int prio, size_t limit) {
 
 bool Engine::disk_make_room(int tier, size_t need) {
     while (!store_.fits(tier, need, disk_covered_)) {  // (superseded files not yet deleted count)
-        auto lru = archives_.end();
-        for (auto it = archives_.begin(); it != archives_.end(); ++it)
-            if (it->tier == tier && !it->disk_readonly && !it->path.empty() && !it->hold &&
-                (lru == archives_.end() || it->used < lru->used)) lru = it;
+        auto lru = qe_archive_tier::tier_lru(
+            archives_, tier, [](const KvArchive& a) { return !a.disk_readonly && !a.path.empty() && !a.hold; },
+            [](const KvArchive& a) { return a.used; });
         if (lru == archives_.end()) return false;
         if (lru->ram) disk_forget(*lru);
         else drop_archive(lru);
@@ -3150,11 +3143,8 @@ bool Engine::file_plan(const KvArchive& a, FilePlan& p) const {
     p.subs = a.subs;
     if (a.split > 0) {
         if (!(p.pre = prefix_host(a)) || !p.pre->ram) return false;  // (its rows are gone: no restore either)
-        if (std::find(a.subs.begin(), a.subs.end(), a.split) == a.subs.end()) {  // (archive_subs drops those <= split)
-            p.keep = std::min(p.keep, kMaxSubs - 1);  // (the oldest own one gives way: the file format's limit)
-            p.subs.resize(p.keep);
-            p.subs.push_back(a.split);
-        }
+        if (qe_archive_tier::add_split_sub(p.subs, a.split, kMaxSubs))
+            p.keep = std::min(p.keep, kMaxSubs - 1);
     }
     for (size_t r = 0; r < workers_.size(); r++) {
         p.sizes.push_back(a.split > 0 ? workers_[r]->archive_bytes(0, a.n) + p.subs.size() * workers_[r]->snapshot_bytes()
