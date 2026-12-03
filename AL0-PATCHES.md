@@ -1,6 +1,6 @@
 # al0 patch series on QEngine
 
-This branch is upstream [bpx03/QEngine](https://github.com/bpx03/QEngine) **v1.6.2** plus our patches, one commit per patch, in numeric order. We run this exact series in production: Qwen3.8-27B INT4 on RTX 3090s, two TP2 instances behind a scheduler.
+This branch is upstream [bpx03/QEngine](https://github.com/bpx03/QEngine) **v1.6.2** plus our patches, one commit per patch, in numeric order, plus docs and follow-up commits. We run this exact series in production: Qwen3.8-27B INT4 on RTX 3090s, two TP2 instances behind a scheduler.
 
 Upstream is the reference. We send a patch upstream only when it is proven:
 - it applies on its own;

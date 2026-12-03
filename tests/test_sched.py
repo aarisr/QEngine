@@ -57,7 +57,7 @@ class FakeEngine:
         return True
 
 
-def job(n, prio=1, waited=0.0, now=1000.0, cls=0):
+def job(n, prio=0, waited=0.0, now=1000.0, cls=0):
     ids = app.Ids(range(n))
     return types.SimpleNamespace(ids=ids, prio=prio, t_enq=now - waited, est=None, t_est=0.0, p={}, slot=-1,
                                  cut_at=None, cls=cls)
@@ -84,9 +84,9 @@ def check(what, got, want):
 NOW = 1000.0
 print("queue order: least left first, aged; no main-thread rule (user decision 2026-11-12)")
 e = FakeEngine(10 ** 6)
-q = [job(1000), job(50000, prio=2)]
+q = [job(1000), job(50000)]
 g, adm = gen(e, q)
-check("a main-thread 50K prompt does not pass a fresh 1K one", adm.admit_next(NOW, []), 0)
+check("a main-thread 50K prompt does not pass a fresh 1K one (no prio)", adm.admit_next(NOW, []), 0)
 q = [job(50000, waited=12), job(1000)]
 g, adm = gen(e, q)
 check("aging: 50K waiting 12 s (key 2000) before a fresh 1K one (key 1000)? no: 1K", adm.admit_next(NOW, []), 1)
@@ -109,9 +109,9 @@ check("backfill counted", g.sched["backfills"], 1)
 q = [job(50000, waited=40), job(20000)]
 g, adm = gen(e, q)
 check("starvation guard: 50K waited 40 s > 30 s, 20K may not pass", adm.admit_next(NOW, []), None)
-q = [job(50000, waited=40), job(20000, prio=2)]
+q = [job(50000, waited=40), job(20000)]
 g, adm = gen(e, q)
-check("... a main-thread request may not pass it either (no class)", adm.admit_next(NOW, []), None)
+check("... a main-thread request may not pass it either", adm.admit_next(NOW, []), None)
 g, adm = gen(e, [job(50000, waited=10), job(20000)], backfill_wait=0)
 check("--backfill-wait 0: strict order", adm.admit_next(NOW, []), None)
 
@@ -436,7 +436,11 @@ class FakeLib:
         return len(rows)
 
 
-fe = types.SimpleNamespace(lib=FakeLib(), h=None, fns={"qe_conv_list": 1}, slots=[], pool_tokens=1, max_t=1, _active=set())
+fe = types.SimpleNamespace(lib=FakeLib(), h=None, fns={"qe_conv_list": 1}, slots=[], pool_tokens=1, max_t=1, _active=set(),
+                           tier_stats=lambda: [])
+for name in ("_slot_infos", "_archive_info", "_pool_counters", "_parked_interactive", "_restore_stats", "_sibling_stats",
+             "_conversations", "_archive_dict"):
+    setattr(fe, name, getattr(Engine, name).__get__(fe))
 pi = Engine.pool_info(fe)
 check("rows in engine order with fields", [(c["id"], c["tokens"], c["where"], c["idle_s"], c["generating"]) for c in pi["conversations"]],
       [(7, 70000, "slot 2", 12.5, False), (9, 300, "archive", None, False), (4, 1200, "slot 0", 0.0, True)])

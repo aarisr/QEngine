@@ -37,6 +37,7 @@ py tests/test_qtrace_engine_replay.py
 py tests/test_char_prometheus.py
 py tests/test_char_pool_info.py
 py tests/test_char_cache_admin.py
+py tests/test_class_qos.py
 py -m pytest -q tests/test_probe_timer.py tests/test_script_start.py tests/test_harmony_chunks.py
 
 docker run --rm -i --network=none --cpus=8 --memory=16g -v "$ROOT":/r:ro nvidia/cuda:13.1.1-devel-ubuntu24.04 bash -s <<'CONTAINER'
