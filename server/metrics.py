@@ -409,71 +409,42 @@ class Metrics:
         s = self.snapshot()
         se, en = s["session"], s["engine"] or {}
         out = []
-        out.extend(self._token_counter_lines(se))
-        out.extend(self._requests_by_class_lines())
-        out.extend(self._thought_counter_lines(se))
-        out.append(self.qwait_prometheus())
-        out.extend(self._prompt_cache_lines(se))
-        out.extend(self._adapt_lines())
-        out.extend(self._runtime_lines(s, se, en))
-        out.extend(self._archive_lines(en))
-        out.extend(self._queued_lines(s))
-        out.extend(self._kv_pool_lines(en))
-        out.extend(self._gpu_lines(s["gpus"]))
-        return "\n".join(out) + "\n"
 
-    @staticmethod
-    def _series(name, val, help_, typ="gauge", labels=""):
-        return (f"# HELP qengine_{name} {help_}\n# TYPE qengine_{name} {typ}\n"
-                f"qengine_{name}{labels} {val}")
-
-    def _token_counter_lines(self, se):
-        return [
-            self._series("generated_tokens_total", se["gen_tokens"], "tokens generated since start", "counter"),
-            self._series("prompt_tokens_total", se["prompt_tokens"], "prompt tokens since start", "counter"),
-            self._series("cached_tokens_total", se["cached_tokens"], "prompt tokens served from the cache", "counter"),
-            self._series("prefill_tokens_total", se["prefill_tokens"], "prompt tokens computed", "counter"),
-            self._series("requests_total", se["requests"], "requests since start", "counter"),
-        ]
-
-    def _requests_by_class_lines(self):
+        def m(name, val, help_, typ="gauge", labels=""):
+            out.append(f"# HELP qengine_{name} {help_}\n# TYPE qengine_{name} {typ}\n"
+                       f"qengine_{name}{labels} {val}")
+        m("generated_tokens_total", se["gen_tokens"], "tokens generated since start", "counter")
+        m("prompt_tokens_total", se["prompt_tokens"], "prompt tokens since start", "counter")
+        m("cached_tokens_total", se["cached_tokens"], "prompt tokens served from the cache", "counter")
+        m("prefill_tokens_total", se["prefill_tokens"], "prompt tokens computed", "counter")
+        m("requests_total", se["requests"], "requests since start", "counter")
         # [al0-0044] the same requests split by x-request-class (priority counts as interactive), since this
         # process started; the persisted total above is unchanged
-        out = ["# HELP qengine_requests_by_class_total requests by request class since this process started\n"
-               "# TYPE qengine_requests_by_class_total counter"]
+        out.append("# HELP qengine_requests_by_class_total requests by request class since this process started\n"
+                   "# TYPE qengine_requests_by_class_total counter")
         with self.lock:
             byc = dict(self.requests_by_class)
         for c in ("interactive", "background"):
             out.append(f'qengine_requests_by_class_total{{class="{c}"}} {byc.get(c, 0)}')
-        return out
-
-    def _thought_counter_lines(self, se):
+        m("thinking_tokens_total", se["think_tokens"], "reasoning tokens generated (requests under the think-budget controller)", "counter")
+        m("reply_end_snapshots_total", se["reply_end_snapshots"],
+          "Qwen3.8-27B reply-end DeltaNet snapshots saved", "counter")
+        m("reply_end_snapshot_seconds_total", round(se["reply_end_snapshot_s"], 6),
+          "Cumulative synchronous time spent scheduling reply-end snapshots", "counter")
         count = se["reply_end_snapshots"]
-        return [
-            self._series("thinking_tokens_total", se["think_tokens"], "reasoning tokens generated (requests under the think-budget controller)", "counter"),
-            self._series("reply_end_snapshots_total", se["reply_end_snapshots"],
-                         "Qwen3.8-27B reply-end DeltaNet snapshots saved", "counter"),
-            self._series("reply_end_snapshot_seconds_total", round(se["reply_end_snapshot_s"], 6),
-                         "Cumulative synchronous time spent scheduling reply-end snapshots", "counter"),
-            self._series("reply_end_snapshot_seconds_per_snapshot",
-                         round(se["reply_end_snapshot_s"] / count, 6) if count else 0,
-                         "Mean synchronous time to schedule one reply-end snapshot"),
-            self._series("spec_verify_steps_total", se["spec_steps"], "speculative verify steps (accepted + steps = tokens emitted)", "counter"),
-            self._series("spec_drafted_tokens_total", se["spec_drafted"], "draft tokens verified (MTP and lookup)", "counter"),
-            self._series("spec_accepted_tokens_total", se["spec_accepted"], "draft tokens the model accepted (MTP and lookup)", "counter"),
-        ]
-
-    def _prompt_cache_lines(self, se):
-        out = ["# HELP qengine_prompt_cache_requests_total requests by where their cached prompt prefix came from\n"
-               "# TYPE qengine_prompt_cache_requests_total counter"]
+        m("reply_end_snapshot_seconds_per_snapshot",
+          round(se["reply_end_snapshot_s"] / count, 6) if count else 0,
+          "Mean synchronous time to schedule one reply-end snapshot")
+        m("spec_verify_steps_total", se["spec_steps"], "speculative verify steps (accepted + steps = tokens emitted)", "counter")
+        m("spec_drafted_tokens_total", se["spec_drafted"], "draft tokens verified (MTP and lookup)", "counter")
+        m("spec_accepted_tokens_total", se["spec_accepted"], "draft tokens the model accepted (MTP and lookup)", "counter")
+        out.append(self.qwait_prometheus())
+        out.append("# HELP qengine_prompt_cache_requests_total requests by where their cached prompt prefix came from\n"
+                   "# TYPE qengine_prompt_cache_requests_total counter")
         cs = se["cache_src"]
         for name in ("live", "archive", "other slot", "none"):
             out.append(f'qengine_prompt_cache_requests_total{{source="{name.replace(" ", "_")}"}} {cs.get(name, 0)}')
-        return out
-
-    def _adapt_lines(self):
         ad = self.adapt.read() if self.adapt is not None else None
-        out = []
         if ad:
             for name, val, help_ in (
                     ("dfa_verifications_total", ad[0], "adaptive DFlash2 block verifications"),
@@ -484,27 +455,18 @@ class Metrics:
                     ("mba_drafts_accepted_total", ad[5], "MTP drafts the model accepted"),
                     ("mba_even_split_drafts_total", ad[6], "MTP drafts an even split would have verified"),
                     ("mba_plans_total", ad[7], "batched MTP share plans made")):
-                out.append(self._series(name, val, help_ + " (engine lifetime)", "counter"))
-        return out
-
-    def _runtime_lines(self, s, se, en):
-        out = [
-            self._series("energy_joules_total", round(se["energy_j"], 1), "GPU energy since start", "counter"),
-            self._series("decode_tokens_per_second", round(s["rate"]["tok_s_10"], 2), "decode rate (10 s)"),
-            self._series("active_sequences", sum(1 for j in s["jobs"] if j["state"] != "queued"), "sequences running"),
-            self._series("bg_reserved_seqs", s["bg_reserved_seqs"], "sequence slots reserved for background requests"),
-            self._series("background_active_sequences", s["active_by_class"]["background"], "active background sequences"),
-        ]
+                m(name, val, help_ + " (engine lifetime)", "counter")
+        m("energy_joules_total", round(se["energy_j"], 1), "GPU energy since start", "counter")
+        m("decode_tokens_per_second", round(s["rate"]["tok_s_10"], 2), "decode rate (10 s)")
+        m("active_sequences", sum(1 for j in s["jobs"] if j["state"] != "queued"), "sequences running")
+        m("bg_reserved_seqs", s["bg_reserved_seqs"], "sequence slots reserved for background requests")
+        m("background_active_sequences", s["active_by_class"]["background"], "active background sequences")
         if en:
-            out.append(self._series("parked_interactive_total", en.get("parked_interactive_total", 0),
-                                     "interactive sequences parked for background admissions", "counter"))
-            out.append(self._series("parked_seconds_total", en.get("parked_seconds_total", 0),
-                                     "interactive sequence seconds parked for background admissions", "counter"))
-        return out
-
-    def _archive_lines(self, en):
+            m("parked_interactive_total", en.get("parked_interactive_total", 0),
+              "interactive sequences parked for background admissions", "counter")
+            m("parked_seconds_total", en.get("parked_seconds_total", 0),
+              "interactive sequence seconds parked for background admissions", "counter")
         arch = en.get("archives") or {}
-        out = []
         if all(key in arch for key in ("restore_hits_own", "restore_hits_sibling",
                                        "restore_tokens_own", "restore_tokens_sibling")):
             out.append("# HELP qengine_archive_restore_hits_total archives restored from writable or sibling read-only stores\n"
@@ -516,15 +478,10 @@ class Metrics:
             out.append(f'qengine_archive_restore_tokens_total{{source="own"}} {arch["restore_tokens_own"]}')
             out.append(f'qengine_archive_restore_tokens_total{{source="sibling"}} {arch["restore_tokens_sibling"]}')
         if "sibling_indexed" in arch:
-            out.append(self._series("archive_sibling_indexed", arch["sibling_indexed"],
-                                     "sibling arms' read-only archive files currently indexed (QE_DISK_CACHE_READ_DIRS)"))
-            out.append(self._series("archive_sibling_rescans_total", arch["sibling_rescans"],
-                                     "idle rescans of the sibling store directories (engine lifetime)", "counter"))
-        out.extend(self._archive_tier_lines(arch))
-        return out
-
-    def _archive_tier_lines(self, arch):
-        out = []
+            m("archive_sibling_indexed", arch["sibling_indexed"],
+              "sibling arms' read-only archive files currently indexed (QE_DISK_CACHE_READ_DIRS)")
+            m("archive_sibling_rescans_total", arch["sibling_rescans"],
+              "idle rescans of the sibling store directories (engine lifetime)", "counter")
         tiers = arch.get("tiers") or []
         for name, key, help_, typ in (
                 ("archive_tier_bytes", "bytes", "bytes held by the persistent archive tier", "gauge"),
@@ -535,30 +492,18 @@ class Metrics:
                 out.append(f"# HELP qengine_{name} {help_}\n# TYPE qengine_{name} {typ}")
                 for t in tiers:
                     out.append(f'qengine_{name}{{tier="{t["tier"]}"}} {t[key]}')
-        return out
-
-    def _queued_lines(self, s):
-        out = [self._series("queued_requests", sum(1 for j in s["jobs"] if j["state"] == "queued"), "requests waiting")]
+        m("queued_requests", sum(1 for j in s["jobs"] if j["state"] == "queued"), "requests waiting")
         for cls in ("interactive", "background"):
-            out.append(self._series("queued_by_class", s["queued_by_class"][cls], f"requests waiting (class {cls})",
-                                     labels=f'{{class="{cls}"}}'))
-        return out
-
-    def _kv_pool_lines(self, en):
-        if not en:
-            return []
-        return [
-            self._series("kv_pool_tokens", en["pool_tokens"], "KV pool capacity (tokens)"),
-            self._series("kv_used_tokens", sum(x["pos"] for x in en["slots"]), "tokens held in the KV pool"),
-        ]
-
-    def _gpu_lines(self, gpus):
-        out = []
-        for gpu in gpus:
+            m("queued_by_class", s["queued_by_class"][cls], f"requests waiting (class {cls})",
+              labels=f'{{class="{cls}"}}')
+        if en:
+            m("kv_pool_tokens", en["pool_tokens"], "KV pool capacity (tokens)")
+            m("kv_used_tokens", sum(x["pos"] for x in en["slots"]), "tokens held in the KV pool")
+        for gpu in s["gpus"]:
             lb = f'{{gpu="{gpu["i"]}"}}'
             out.append(f'qengine_gpu_memory_used_bytes{lb} {gpu["mem"]}\nqengine_gpu_power_watts{lb} {gpu["power"]}\n'
                        f'qengine_gpu_temperature_celsius{lb} {gpu["temp"]}\nqengine_gpu_utilization_percent{lb} {gpu["util"]}')
-        return out
+        return "\n".join(out) + "\n"
 
     # ------------------------------------------------------------ HTTP (separate port)
     def serve(self, host, port):
