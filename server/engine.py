@@ -744,21 +744,6 @@ class Engine(SteeringMixin):  # + steer_info / set_steering / capture (server/st
     def pool_info(self, convs=True):
         """Monitoring snapshot (call from the engine thread): slots, archives, pool events; convs: also the known
         conversations, LRU first (the metrics snapshot; internal callers pass False)."""
-        slots = self._slot_infos()
-        a = self._archive_info()
-        c = self._pool_counters()
-        parked_count, parked_seconds = self._parked_interactive()
-        restore_hits, restore_tokens, restore_source = self._restore_stats()
-        sibling = self._sibling_stats()
-        cl = self._conversations(convs)
-        return {"pool_tokens": self.pool_tokens, "max_context": self.max_t, "slots": slots, "conversations": cl,
-                "archives": self._archive_dict(a, restore_hits, restore_tokens, restore_source, sibling),
-                "events": {"grow": c[0], "move": c[1], "evict": c[2], "pause": c[3], "resume": c[4]},
-                "paused": c[5], "parked_interactive_total": parked_count,
-                "parked_seconds_total": parked_seconds}
-
-    def _slot_infos(self):
-        """Per-slot KV regions from the engine (fallback rows without qe_slot_info: no vram mark)."""
         L, h = self.lib, self.h
         slots = []
         b = (ctypes.c_longlong * 7)()
@@ -770,78 +755,53 @@ class Engine(SteeringMixin):  # + steer_info / set_steering / capture (server/st
             else:
                 slots.append({"off": 0, "cap": self.max_t, "pos": 0, "active": i in self._active, "used": 0, "prio": 1,
                               "paused": False})
-        return slots
-
-    def _archive_info(self):
-        """The seven archive counters (all zeros when the library lacks qe_archive_info)."""
         a = (ctypes.c_double * 7)()
         if "qe_archive_info" in self.fns:
-            self.lib.qe_archive_info(self.h, a)
-        return a
-
-    def _pool_counters(self):
-        """grow, move, evict, pause, resume, paused now (all zeros without qe_pool_counters)."""
-        c = (ctypes.c_longlong * 6)()
+            L.qe_archive_info(h, a)
+        c = (ctypes.c_longlong * 6)()  # grow, move, evict, pause, resume, paused now
         if "qe_pool_counters" in self.fns:
-            self.lib.qe_pool_counters(self.h, c)
-        return c
-
-    def _parked_interactive(self):
-        """Interactive decoders parked by background work: count and seconds (zeros without the call)."""
-        count = (ctypes.c_longlong * 1)()
-        seconds = (ctypes.c_double * 1)()
+            L.qe_pool_counters(h, c)
+        bg_pause_count = (ctypes.c_longlong * 1)()
+        bg_pause_seconds = (ctypes.c_double * 1)()
         if "qe_background_pause_stats" in self.fns:
-            self.lib.qe_background_pause_stats(self.h, count, seconds)
-        return count[0], seconds[0]
-
-    def _restore_stats(self):
-        """Archive restore counters: total hits and tokens, plus the per-source split when the library has it."""
+            L.qe_background_pause_stats(h, bg_pause_count, bg_pause_seconds)
         restore_hits = (ctypes.c_longlong * 1)()
         restore_tokens = (ctypes.c_longlong * 1)()
         if "qe_restore_stats" in self.fns:
-            self.lib.qe_restore_stats(self.h, restore_hits, restore_tokens)
+            L.qe_restore_stats(h, restore_hits, restore_tokens)
         restore_source = {}
         if "qe_restore_stats_by_source" in self.fns:
             own_hits = (ctypes.c_longlong * 1)()
             own_tokens = (ctypes.c_longlong * 1)()
             sibling_hits = (ctypes.c_longlong * 1)()
             sibling_tokens = (ctypes.c_longlong * 1)()
-            self.lib.qe_restore_stats_by_source(self.h, own_hits, own_tokens, sibling_hits, sibling_tokens)
+            L.qe_restore_stats_by_source(h, own_hits, own_tokens, sibling_hits, sibling_tokens)
             restore_source = {"restore_hits_own": int(own_hits[0]), "restore_tokens_own": int(own_tokens[0]),
                               "restore_hits_sibling": int(sibling_hits[0]),
                               "restore_tokens_sibling": int(sibling_tokens[0])}
-        return int(restore_hits[0]), int(restore_tokens[0]), restore_source
-
-    def _sibling_stats(self):
-        """The sibling arms' read-only archives: indexed now, idle rescans ({} without the call)."""
-        if "qe_sibling_stats" not in self.fns:
-            return {}
         sib_indexed = (ctypes.c_longlong * 1)()
         sib_rescans = (ctypes.c_longlong * 1)()
-        self.lib.qe_sibling_stats(self.h, sib_indexed, sib_rescans)
-        return {"sibling_indexed": int(sib_indexed[0]), "sibling_rescans": int(sib_rescans[0])}
-
-    def _conversations(self, convs):
-        """The known conversations, LRU first (the next to leave VRAM / the archive); [] when convs is False or the
-        library lacks qe_conv_list."""
-        L, h = self.lib, self.h
+        if "qe_sibling_stats" in self.fns:
+            L.qe_sibling_stats(h, sib_indexed, sib_rescans)
         cl = []
-        if convs and "qe_conv_list" in self.fns:
+        if convs and "qe_conv_list" in self.fns:  # least recently used first: the next to leave VRAM / the archive
             m = 256
             cb = (ctypes.c_longlong * (6 * m))()
             for k in range(L.qe_conv_list(h, cb, m)):
                 r = cb[6 * k:6 * k + 6]
                 cl.append({"id": r[0], "tokens": r[1], "where": "slot %d" % r[2] if r[2] >= 0 else "archive",
                               "idle_s": round(r[3] / 1000.0, 1) if r[3] >= 0 else None, "generating": bool(r[5])})
-        return cl
-
-    def _archive_dict(self, a, restore_hits, restore_tokens, restore_source, sibling):
-        """The snapshot's archives part: the archive counters, the tier stats, the restore and sibling counters
-        (the last two only when the library has them)."""
-        return {"ram": int(a[0]), "ram_bytes": a[1], "disk": int(a[2]), "disk_bytes": a[3],
-                "pinned_bytes": a[4], "pinned_used": a[5], "disk_evictions": int(a[6]),
-                "tiers": self.tier_stats(), "restore_hits": restore_hits,
-                "restore_tokens": restore_tokens, **restore_source, **sibling}
+        archives = {"ram": int(a[0]), "ram_bytes": a[1], "disk": int(a[2]), "disk_bytes": a[3],
+                    "pinned_bytes": a[4], "pinned_used": a[5], "disk_evictions": int(a[6]),
+                    "tiers": self.tier_stats(), "restore_hits": int(restore_hits[0]),
+                    "restore_tokens": int(restore_tokens[0]), **restore_source,
+                    **({"sibling_indexed": int(sib_indexed[0]), "sibling_rescans": int(sib_rescans[0])}
+                       if "qe_sibling_stats" in self.fns else {})}
+        return {"pool_tokens": self.pool_tokens, "max_context": self.max_t, "slots": slots, "conversations": cl,
+                "archives": archives,
+                "events": {"grow": c[0], "move": c[1], "evict": c[2], "pause": c[3], "resume": c[4]},
+                "paused": c[5], "parked_interactive_total": bg_pause_count[0],
+                "parked_seconds_total": bg_pause_seconds[0]}
 
     # ------------------------------------------------------------------ stop sequences
     def watch_stops(self, slot, on=True):
