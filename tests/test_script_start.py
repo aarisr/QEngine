@@ -40,6 +40,15 @@ def test_script_start(tmp_path):
     (tmp_path / "pynvml.py").write_text(
         'def nvmlInit():\n    raise RuntimeError("NVML disabled in CPU test")\n'
     )
+    # Importing app from another module would execute the entry point a second time.
+    (tmp_path / "sitecustomize.py").write_text(
+        "import sys\nfrom importlib.abc import MetaPathFinder\n"
+        "class NoAppImport(MetaPathFinder):\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname == 'app':\n"
+        "            raise ImportError('server script must not be re-imported as app')\n"
+        "sys.meta_path.insert(0, NoAppImport())\n"
+    )
     script = tmp_path / "replies.txt"
     script.write_text(f'{vocab["hello"]},{vocab["<|return|>"]}\n')
     env = {k: v for k, v in os.environ.items()
