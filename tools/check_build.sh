@@ -22,6 +22,8 @@ printf '#define QE_BUILD_ID "buildcheck"\n' >"$gen/qe_build_id.h"
 if ((all)); then
   { find "$root/src/kernels" -type f -name '*.cu'; printf '%s\n' "$root/src/capi.cpp" "$root/src/config.cpp" "$root/src/safetensors.cpp" "$root/src/model.cpp" "$root/src/dflash.cpp" "$root/src/engine.cpp" "$root/src/build_id.cpp"; } | sort -u >"$units"
 else
+  # A bad --base ref used to fail inside the diff below and leave an empty unit list that exited 0.
+  git -C "$root" rev-parse --verify --quiet "$base" >/dev/null || { echo "bad --base ref: $base" >&2; exit 2; }
   changed=$(git -C "$root" diff --name-only "$base"...HEAD; git -C "$root" diff --name-only)
   while IFS= read -r file; do
     [[ -n $file ]] || continue
