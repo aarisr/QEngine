@@ -10,10 +10,16 @@ import contextlib
 import io
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
+import urllib.request
+import uvicorn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "server"))
@@ -77,6 +83,23 @@ def sse_events(text):
         if data and data[0] != "[DONE]":
             out.append(json.loads(data[0]))
     return out
+
+
+def mval(text, name, **labels):
+    """The value of a /metrics series (the in-process gen.metrics.prometheus() output): metric name + label set -> float."""
+    want = {k.lower(): str(v) for k, v in labels.items()}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        head, _, val = line.rpartition(" ")
+        if not head.startswith(name) or head[len(name):len(name) + 1] not in ("{", ""):
+            continue
+        body = head[len(name):]
+        got = {k.lower(): v for k, v in re.findall(r'(\w+)="([^"]*)"', body[1:-1])} if body else {}
+        if got == want:
+            return float(val)
+    raise AssertionError(f"/metrics: no {name} with labels {labels}")
 
 
 def run(tier0):
@@ -669,6 +692,219 @@ def check_window_pool():
     print("  context larger than the KV pool: served the pool, one start-up line, 400 past it, starts anyway")
 
 
+def check_queue_classes():
+    """D2: queue + priority classes (the x-request-class header) on the 1-slot mock: QE_MOCK_SLOTS=1 (read at create
+    time) and QE_MOCK_STEP_MS=150 (read per step) so a request holds the only slot for a measurable time. A real
+    uvicorn server on a random 127.0.0.1 port (TestClient cannot overlap requests; each handler runs gen.run in its
+    own thread), three requests from threads: x-request-class priority, none, x-request-class background. The
+    priority request is admitted first (we wait for its ST line before releasing the other two), so all three
+    compete in the queue and the scheduler's (cls, -prio) order decides: priority, plain, background. The mock log
+    shows exactly three ST/R pairs in that order; /metrics (in-process gen.metrics.prometheus()) shows the per-class
+    request counter and the queue-wait histogram (server/metrics.py: qengine_requests_by_class_total,
+    qengine_queue_wait_seconds_bucket/sum/count)."""
+    so = os.path.join(TMP, "mock_qc.so")
+    subprocess.check_call(["gcc", "-O2", "-shared", "-fPIC", "-o", so, os.path.join(HERE, "mock_engine.c")])
+    log = os.path.join(TMP, "log_qc.txt")
+    script = os.path.join(TMP, "script_qc.txt")
+    saved = {k: os.environ.get(k) for k in ("QE_MOCK_SCRIPT", "QE_MOCK_LOG", "QE_MOCK_SLOTS", "QE_MOCK_STEP_MS")}
+    r_q = "The slot was held for a measurable time.\n</think>\n\nReply arrived in full.<|im_end|>"
+    args = app.parse_args(["--model", FLASH, "--engine-lib", so, "--metrics-port", "0",
+                           "--stats-file", os.path.join(TMP, "stats_qc.json")])
+    tok, _, _ = args.profile.tokenizer()
+    with open(script, "w") as f:
+        for _ in range(3):  # one scripted reply per start: all three requests get the same full reply
+            f.write(",".join(map(str, tok.encode(r_q, add_special_tokens=False).ids)) + "\n")
+    os.environ.update({"QE_MOCK_SCRIPT": script, "QE_MOCK_LOG": log, "QE_MOCK_SLOTS": "1", "QE_MOCK_STEP_MS": "150"})
+    if os.path.exists(log):
+        os.remove(log)
+    gen = app.Generator(args)
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    srv = uvicorn.Server(uvicorn.Config(app.build_app(gen, args), host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=srv.run, daemon=True).start()
+    deadline = time.time() + 10
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            break
+        except OSError:
+            assert time.time() < deadline, "the uvicorn test server did not come up"
+            time.sleep(0.05)
+    marks = {"prio": "PRIORITY-REQUEST-MARKER", "plain": "PLAIN-REQUEST-MARKER", "bg": "BACKGROUND-REQUEST-MARKER"}
+    header = {"prio": "priority", "bg": "background"}  # x-request-class; the plain request sends none
+
+    def post(key, gate):
+        if gate is not None:
+            gate.wait()
+        body = json.dumps({"model": "x", "messages": [{"role": "user", "content": marks[key]}], "max_tokens": 200}).encode()
+        h = {"Content-Type": "application/json"}
+        if key in header:
+            h["x-request-class"] = header[key]
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=body, headers=h)
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.loads(r.read())
+
+    gate = threading.Event()
+    res = {}
+
+    def worker(key, g):
+        try:
+            res[key] = post(key, g)
+        except Exception as ex:  # surfaced below, not in a dying thread
+            res[key] = ex
+
+    ths = [threading.Thread(target=worker, args=("prio", None)),
+           threading.Thread(target=worker, args=("plain", gate)),
+           threading.Thread(target=worker, args=("bg", gate))]
+    for t in ths:
+        t.start()
+    # the priority request is admitted first (we wait for its ST line before releasing the other two): while it holds
+    # the only slot, plain and background queue up, and the scheduler's (cls, -prio) order decides the rest
+    deadline = time.time() + 30
+    while not [ln for ln in open(log) if ln.startswith("ST ")]:
+        assert time.time() < deadline, open(log).read()[-400:]
+        time.sleep(0.02)
+    gate.set()
+    for t in ths:
+        t.join(120)
+    srv.should_exit = True
+    try:
+        for key in ("prio", "plain", "bg"):  # (a) all three get the full scripted reply
+            if isinstance(res.get(key), Exception):
+                raise res[key]
+            m = res[key]["choices"][0]["message"]
+            assert m["content"] == "Reply arrived in full." and \
+                m["reasoning_content"] == "The slot was held for a measurable time.", res[key]
+            assert res[key]["choices"][0]["finish_reason"] == "stop", res[key]
+        lines = open(log).read().splitlines()
+        # (b) exactly three ST lines and three R lines, serialized by the single slot
+        st = [ln for ln in lines if ln.startswith("ST ")]
+        rl = [ln for ln in lines if ln.startswith("R ")]
+        assert st == ["ST 1", "ST 2", "ST 3"], st
+        assert rl == ["R 1", "R 2", "R 3"], rl
+        inter = [(ln.split()[0], ln.split()[1]) for ln in lines if ln.split()[0] in ("ST", "R")]
+        assert inter == [("ST", "1"), ("R", "1"), ("ST", "2"), ("R", "2"), ("ST", "3"), ("R", "3")], inter
+        # (c) the start order by the rendered prompts (the mock log has no per-request id): priority before
+        # background, background last
+        p = [ln.split() for ln in lines if ln.startswith("P ")]
+        assert len(p) == 3, p
+        order = []
+        for f in p:
+            text = tok.decode([int(x) for x in f[3:]], skip_special_tokens=False)
+            hit = [k for k in marks if marks[k] in text]
+            assert len(hit) == 1, (hit, text[:200])
+            order.append(hit[0])
+        assert order == ["prio", "plain", "bg"], order
+        cl = [ln for ln in lines if ln.startswith("CL ")]
+        assert cl == ["CL 0", "CL 0", "CL 1"], cl
+        # (d) /metrics: the per-class request counter and the queue-wait histogram
+        txt = gen.metrics.prometheus()
+        assert mval(txt, "qengine_requests_by_class_total", **{"class": "interactive"}) == 2, txt
+        assert mval(txt, "qengine_requests_by_class_total", **{"class": "background"}) == 1, txt
+        assert mval(txt, "qengine_queue_wait_seconds_count", **{"class": "interactive"}) == 2, txt
+        assert mval(txt, "qengine_queue_wait_seconds_count", **{"class": "background"}) == 1, txt
+        assert mval(txt, "qengine_queue_wait_seconds_sum", **{"class": "background"}) >= 1.0, txt
+        assert mval(txt, "qengine_queue_wait_seconds_sum", **{"class": "interactive"}) >= 0.8, txt
+        print("  queue + priority classes: priority before background (background last), 3 ST/R pairs, "
+              "class counters + queue-wait histogram")
+    finally:
+        for k, v in saved.items():  # the mock reads SLOTS at create and STEP_MS per step: clean up either way
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def check_archive_restore():
+    """D2: archive restore on the mock's fake store (QE_MOCK_ARCHIVE_DIR, read per call; QE_MOCK_RESTORE_N=1 /
+    QE_MOCK_RESTORE_TIER=1, read per start: the next start is a disk-tier restore from the own store). The mock's
+    TIER 4/5/6/11 symbols (qe_restore_stats*, qe_last_from_archive, qe_num_tiers/qe_tier_info, qe_archive_info,
+    qe_persist, ...) are exported unconditionally, so the server's feature probing takes the archive path without
+    extra flags. /metrics (in-process gen.metrics.prometheus()): the restore hit counters (server/metrics.py:
+    qengine_archive_restore_hits_total{source=own}, the by-source-tier series qengine_archive_restore_tier_hits_total
+    {source=own,tier=disk}) and the prompt-cache source qengine_prompt_cache_requests_total{source=archive}; the
+    mock log gets "RESTORE <n>" exactly once (n = the prompt's token count). The store growth is asserted with the
+    server's own persist call (the idle loop and shutdown issue the same qe_persist; the idle loop itself only runs
+    with --disk-cache + a short --persist-idle): archives.log gains a line, qe_num_archives 0 -> 1 and
+    qengine_archive_tier_objects{tier=ram|disk} 0 -> 1."""
+    so = os.path.join(TMP, "mock_arc.so")
+    subprocess.check_call(["gcc", "-O2", "-shared", "-fPIC", "-o", so, os.path.join(HERE, "mock_engine.c")])
+    log = os.path.join(TMP, "log_arc.txt")
+    script = os.path.join(TMP, "script_arc.txt")
+    archdir = os.path.join(TMP, "archive_store")
+    os.makedirs(archdir, exist_ok=True)
+    with open(os.path.join(archdir, "next"), "w") as f:  # non-empty: qe_archive_more says nothing left (a guard)
+        f.write("1\n")
+    saved = {k: os.environ.get(k) for k in ("QE_MOCK_SCRIPT", "QE_MOCK_LOG", "QE_MOCK_ARCHIVE_DIR",
+                                            "QE_MOCK_RESTORE_N", "QE_MOCK_RESTORE_TIER")}
+    r_a = "Restored reply.\n</think>\n\nArchive served this.<|im_end|>"
+    args = app.parse_args(["--model", FLASH, "--engine-lib", so, "--metrics-port", "0",
+                           "--stats-file", os.path.join(TMP, "stats_arc.json")])
+    tok, _, _ = args.profile.tokenizer()
+    with open(script, "w") as f:
+        f.write(",".join(map(str, tok.encode(r_a, add_special_tokens=False).ids)) + "\n")
+    os.environ.update({"QE_MOCK_SCRIPT": script, "QE_MOCK_LOG": log, "QE_MOCK_ARCHIVE_DIR": archdir,
+                       "QE_MOCK_RESTORE_N": "1", "QE_MOCK_RESTORE_TIER": "1"})
+    if os.path.exists(log):
+        os.remove(log)
+    try:
+        gen = app.Generator(args)
+        c = TestClient(app.build_app(gen, args))
+
+        def wait_engine(pred, what):  # the scheduler thread refreshes gen.metrics.engine while idle
+            d = time.time() + 10
+            while True:
+                en = gen.metrics.snapshot().get("engine") or {}
+                if pred(en):
+                    return en
+                assert time.time() < d, f"{what}: {en.get('archives')}"
+                time.sleep(0.1)
+
+        en0 = wait_engine(lambda e: (e.get("archives") or {}).get("tiers"), "the archive tiers")
+        assert {t["tier"]: t["objects"] for t in en0["archives"]["tiers"]} == {"ram": 0, "disk": 0}, en0["archives"]
+        r = c.post("/v1/chat/completions", json={"model": "x", "messages": [{"role": "user", "content": "hi"}],
+                                                  "max_tokens": 200}).json()
+        m = r["choices"][0]["message"]
+        assert m["content"] == "Archive served this." and m["reasoning_content"] == "Restored reply.", r
+        lines = open(log).read().splitlines()
+        rs = [ln for ln in lines if ln.startswith("RESTORE ")]
+        assert len(rs) == 1, rs
+        pn = [ln.split() for ln in lines if ln.startswith("P ")][-1]
+        assert int(rs[0].split()[1]) == int(pn[1]), (rs, pn[1])  # RESTORE <n>: n = the prompt's token count
+        en = wait_engine(lambda e: (e.get("archives") or {}).get("restore_hits_own", 0) >= 1, "the restore hit")
+        txt = gen.metrics.prometheus()
+        assert mval(txt, "qengine_archive_restore_hits_total", source="own") == 1, txt
+        assert mval(txt, "qengine_archive_restore_hits_total", source="sibling") == 0, txt
+        assert mval(txt, "qengine_archive_restore_tokens_total", source="own") == int(pn[1]), txt
+        assert mval(txt, "qengine_archive_restore_tier_hits_total", source="own", tier="disk") == 1, txt
+        assert mval(txt, "qengine_archive_restore_tier_hits_total", source="own", tier="ram") == 0, txt
+        assert mval(txt, "qengine_prompt_cache_requests_total", source="archive") == 1, txt
+        assert mval(txt, "qengine_archive_tier_objects", tier="ram") == 0 and \
+            mval(txt, "qengine_archive_tier_objects", tier="disk") == 0, txt
+        # the server's own persist call (the idle loop / shutdown issue the same qe_persist): the store grows
+        gen.run_on_engine(gen.engine.persist)
+        assert gen.engine.num_archives() == 1 and gen.engine.num_disk_archives() == 1
+        with open(os.path.join(archdir, "archives.log")) as f:
+            assert f.read().splitlines() == ["1"], "the persist wrote no archive line"
+        assert [ln for ln in open(log).read().splitlines() if ln == "PERSIST"] == ["PERSIST"]
+        en = wait_engine(lambda e: (e["archives"].get("tiers") or []) and all(t["objects"] == 1
+                                                                               for t in e["archives"]["tiers"]),
+                         "the persisted archive")
+        txt = gen.metrics.prometheus()
+        assert mval(txt, "qengine_archive_tier_objects", tier="ram") == 1, txt
+        assert mval(txt, "qengine_archive_tier_objects", tier="disk") == 1, txt
+        print("  archive restore: one disk-tier restore from the own store (hit, by-source-tier, prompt-cache source), "
+              "the persist grew the store")
+    finally:
+        for k, v in saved.items():  # RESTORE_N/TIER and ARCHIVE_DIR are read per start / call: unset for later runs
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def main():
     check_window_pool()
     check_disk_cache_flag()
@@ -678,6 +914,8 @@ def main():
         print(f"mock engine {'TIER 0 only' if tier0 else 'TIER 0 + 1'} ({FLASH}):")
         os.environ["QE_MOCK_KV_RAM"] = "0" if tier0 else "1"  # tier 1: /v1/models reports kv_cache "ram"
         run(tier0)
+    check_queue_classes()
+    check_archive_restore()
     print("ok")
 
 
