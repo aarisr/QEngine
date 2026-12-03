@@ -235,17 +235,30 @@ public:
     bool pause_for(int n, int cls);
     bool class_admission_allowed(int cls, int reserved) const;
     void background_pause_stats(long long* count, double* seconds) const;
-    // [al0-restore-stats] disk/tier archives restored into RAM and their tokens (engine lifetime).
+    // Archive restores by source and storage tier (engine lifetime).
     void restore_stats(long long* hits, long long* tokens) const {
-        *hits = (long long)disk_restore_hits_.load(std::memory_order_relaxed);
-        *tokens = (long long)disk_restore_tokens_.load(std::memory_order_relaxed);
+        *hits = (long long)restore_hits_.load(std::memory_order_relaxed);
+        *tokens = (long long)restore_tokens_.load(std::memory_order_relaxed);
     }
     void restore_stats_by_source(long long* own_hits, long long* own_tokens, long long* sib_hits,
                                  long long* sib_tokens) const {
-        *own_hits = (long long)disk_restore_own_hits_.load(std::memory_order_relaxed);
-        *own_tokens = (long long)disk_restore_own_tokens_.load(std::memory_order_relaxed);
-        *sib_hits = (long long)disk_restore_sibling_hits_.load(std::memory_order_relaxed);
-        *sib_tokens = (long long)disk_restore_sibling_tokens_.load(std::memory_order_relaxed);
+        *own_hits = (long long)restore_own_hits_.load(std::memory_order_relaxed);
+        *own_tokens = (long long)restore_own_tokens_.load(std::memory_order_relaxed);
+        *sib_hits = (long long)restore_sibling_hits_.load(std::memory_order_relaxed);
+        *sib_tokens = (long long)restore_sibling_tokens_.load(std::memory_order_relaxed);
+    }
+    void restore_stats_by_source_tier(long long* own_ram_hits, long long* own_ram_tokens,
+                                      long long* own_disk_hits, long long* own_disk_tokens,
+                                      long long* sib_ram_hits, long long* sib_ram_tokens,
+                                      long long* sib_disk_hits, long long* sib_disk_tokens) const {
+        *own_ram_hits = (long long)restore_own_ram_hits_.load(std::memory_order_relaxed);
+        *own_ram_tokens = (long long)restore_own_ram_tokens_.load(std::memory_order_relaxed);
+        *own_disk_hits = (long long)restore_own_disk_hits_.load(std::memory_order_relaxed);
+        *own_disk_tokens = (long long)restore_own_disk_tokens_.load(std::memory_order_relaxed);
+        *sib_ram_hits = (long long)restore_sibling_ram_hits_.load(std::memory_order_relaxed);
+        *sib_ram_tokens = (long long)restore_sibling_ram_tokens_.load(std::memory_order_relaxed);
+        *sib_disk_hits = (long long)restore_sibling_disk_hits_.load(std::memory_order_relaxed);
+        *sib_disk_tokens = (long long)restore_sibling_disk_tokens_.load(std::memory_order_relaxed);
     }
     // Scheduling value of a slot's conversation (0 = finished subagent, 1 = normal, 2 = the main
     // thread): logs and slot_info only; no eviction, archive, pin, snapshot or pause order reads it
@@ -799,12 +812,16 @@ private:
     // verify one archive file the way start-up does: 1 indexed into `a`, 0 not a usable archive, -1 not openable
     int read_archive_file(const std::string& path, bool read_only, int tier, time_t now, KvArchive& a, time_t* mtime);
     size_t disk_budget_ = 0;  // the largest tier cap: a file bigger than it is never planned
-    std::atomic<size_t> disk_restore_hits_{0};
-    std::atomic<size_t> disk_restore_tokens_{0};
-    std::atomic<size_t> disk_restore_own_hits_{0};
-    std::atomic<size_t> disk_restore_own_tokens_{0};
-    std::atomic<size_t> disk_restore_sibling_hits_{0};
-    std::atomic<size_t> disk_restore_sibling_tokens_{0};
+    std::atomic<size_t> restore_hits_{0};
+    std::atomic<size_t> restore_tokens_{0};
+    std::atomic<size_t> restore_own_hits_{0};
+    std::atomic<size_t> restore_own_tokens_{0};
+    std::atomic<size_t> restore_sibling_hits_{0};
+    std::atomic<size_t> restore_sibling_tokens_{0};
+    std::atomic<size_t> restore_own_ram_hits_{0}, restore_own_ram_tokens_{0};
+    std::atomic<size_t> restore_own_disk_hits_{0}, restore_own_disk_tokens_{0};
+    std::atomic<size_t> restore_sibling_ram_hits_{0}, restore_sibling_ram_tokens_{0};
+    std::atomic<size_t> restore_sibling_disk_hits_{0}, restore_sibling_disk_tokens_{0};
     struct DiskJob {
         std::shared_ptr<Bufs> ram;
         std::vector<size_t> sizes;
