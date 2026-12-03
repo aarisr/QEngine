@@ -1,0 +1,38 @@
+# GPU-free CI: the repo's existing entry points on a plain ubuntu runner.
+#   tests/run_cpu.sh          python tests + the C++ unit binaries (built and run in the image)
+#   tools/check_build.sh      compile-only build check (g++ -fsyntax-only / nvcc -c, no GPU)
+#   tools/test_build_checks.sh self-test of the ptxas regression comparator
+name: cpu
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The third-party modules the tests run_cpu.sh executes import (versions per requirements.txt).
+      - name: Python test deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest fastapi==0.136.3 uvicorn==0.49.0 Jinja2==3.1.6 tokenizers==0.22.2 numpy==2.3.5
+
+      # The image the scripts run their C++ steps in (tag as pinned in the scripts).
+      - name: Pull build image
+        run: docker pull nvidia/cuda:13.1.1-devel-ubuntu24.04
+
+      - name: CPU tests
+        run: bash tests/run_cpu.sh
+
+      - name: Build checks
+        run: bash tools/check_build.sh --all
+
+      - name: Build check self-test
+        run: bash tools/test_build_checks.sh
