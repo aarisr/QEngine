@@ -3419,6 +3419,7 @@ class Job:
                 self.stats["logprobs"] = self.lp_out  # (entries no text carried: the HTTP side's last chunk)
             if ds is not None:
                 self.stats["drafts"] = ds  # [steps, MTP drafted, accepted, lookup drafted, accepted]
+                self.gen.metrics.drafts(ds)  # /metrics qengine_spec_*
             if trimmed is not None:
                 self.stats["stop_trim"] = trimmed
             if getattr(self, "client_gone", False):
@@ -3432,6 +3433,7 @@ class Job:
             tc = getattr(self, "tc", None)
             if tc is not None:
                 self.stats["think"] = tc.stats()
+                self.gen.metrics.thinking(tc.n)  # /metrics qengine_thinking_tokens_total
                 g = self.gen
                 g.think_add("requests_with_budget", tc.budget is not None)
                 g.think_src(tc.src)
