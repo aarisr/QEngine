@@ -45,6 +45,9 @@ build_run load_drop_unit /r/src/safetensors.cpp
 g++ -O1 -std=c++20 -pthread -I/r/src /r/tests/page_out_unit.cpp /r/src/safetensors.cpp -o /tmp/qe-cpu/page_out_unit
 echo "RUN page_out_unit"
 (cd /tmp/qe-cpu && ./page_out_unit /tmp/qe-cpu)
+g++ -O1 -std=c++20 -pthread -I/r/src -DQE_FUZZ_STANDALONE /r/tests/kv_header_fuzz.cpp -o /tmp/qe-cpu/kv_header_fuzz
+echo "RUN kv_header_fuzz"
+(cd /tmp/qe-cpu && ./kv_header_fuzz)
 build_run gptoss_cache_cpu /r/src/gptoss/capi_cache.cpp
 build_run inkling_cache_cpu /r/src/inkling/ink_capi_cache.cpp
 g++ -O1 -std=c++20 -pthread -I/r/src -I/r/src/gptoss /r/tests/gptoss_capi_unit.cpp \

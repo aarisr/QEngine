@@ -83,7 +83,10 @@ struct Meta {
 inline uint64_t data_bytes(const Meta& m) {
     uint64_t t = 0;
     for (auto& b : m.blobs)
-        for (uint64_t s : b.size) t += s;
+        for (uint64_t s : b.size) {
+            if (s > UINT64_MAX - t) return UINT64_MAX;
+            t += s;
+        }
     return t;
 }
 
@@ -207,6 +210,7 @@ inline Read read_header(const std::string& path, const std::string& fp, Meta& m,
         if (b.kind < KV_SEG || b.kind > CK_STATE || b.a < 0) return bad("header fields");
         if (b.kind == KV_SEG ? b.b <= b.a || b.a >= n : b.a > n) return bad("header fields");
     }
+    if ((uint64_t)n * 4 > len - off) return bad("header fields");
     m.toks.resize(n);
     if (!get(m.toks.data(), (size_t)n * 4) || off != len) return bad("header fields");
     m.data_off = 12ull + len + 8;
