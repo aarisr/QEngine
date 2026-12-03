@@ -13,6 +13,10 @@ python3 tests/test_metrics_sibling_rescan.py
 python3 tests/test_protect_ids.py
 python3 -m pytest -q tests/test_env.py::test_env_writes tests/test_env.py::test_python
 python3 tests/test_qtrace_engine_replay.py
+python3 tests/test_char_prometheus.py
+python3 tests/test_char_pool_info.py
+python3 tests/test_char_cache_admin.py
+python3 tests/test_probe_timer.py
 
 docker run --rm -i --network=none --cpus=8 --memory=16g -v "$ROOT":/r:ro nvidia/cuda:13.1.1-devel-ubuntu24.04 bash -s <<'CONTAINER'
 set -euo pipefail

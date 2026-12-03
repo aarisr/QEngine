@@ -60,6 +60,9 @@ class Metrics:
         self.last_done = collections.deque(maxlen=12)
         self.ended = collections.deque()  # (t, frozen job view) of requests finished in the last 10 s
         self.engine = {}
+        self.probe_timer = bool(env_int("QE_PROBE_TIMER", 0))
+        self.probe_cached_calls = self.probe_cached_seconds = 0.0
+        self.engine_step_calls = self.engine_step_seconds = 0.0
         self.adapt = None  # engine_stats.AdaptStats: the engine's adaptive verification counters (/metrics)
         self.gpus = []
         self.step_ms = collections.deque(maxlen=200)
@@ -196,6 +199,18 @@ class Metrics:
         with self.lock:
             self.session["reply_end_snapshots"] += 1
             self.session["reply_end_snapshot_s"] += max(float(seconds), 0.0)
+
+    def probe_cached(self, seconds):
+        if self.probe_timer:
+            with self.lock:
+                self.probe_cached_calls += 1
+                self.probe_cached_seconds += seconds
+
+    def engine_step(self, seconds):
+        if self.probe_timer:
+            with self.lock:
+                self.engine_step_calls += 1
+                self.engine_step_seconds += seconds
 
     def reset_session(self):
         """Dashboard "reset": the session's counters move into the global totals (nothing is lost
@@ -449,7 +464,7 @@ class Metrics:
 
     def _thought_counter_lines(self, se):
         count = se["reply_end_snapshots"]
-        return [
+        out = [
             self._series("thinking_tokens_total", se["think_tokens"], "reasoning tokens generated (requests under the think-budget controller)", "counter"),
             self._series("reply_end_snapshots_total", se["reply_end_snapshots"],
                          "Qwen3.8-27B reply-end DeltaNet snapshots saved", "counter"),
@@ -462,6 +477,17 @@ class Metrics:
             self._series("spec_drafted_tokens_total", se["spec_drafted"], "draft tokens verified (MTP and lookup)", "counter"),
             self._series("spec_accepted_tokens_total", se["spec_accepted"], "draft tokens the model accepted (MTP and lookup)", "counter"),
         ]
+        if self.probe_timer:
+            with self.lock:
+                probe_calls, probe_seconds = self.probe_cached_calls, self.probe_cached_seconds
+                step_calls, step_seconds = self.engine_step_calls, self.engine_step_seconds
+            out.extend((
+                self._series("probe_cached_calls_total", int(probe_calls), "probe_cached calls since server start", "counter"),
+                self._series("probe_cached_seconds_total", round(probe_seconds, 6), "time spent in probe_cached since server start", "counter"),
+                self._series("engine_step_calls_total", int(step_calls), "engine step calls since server start", "counter"),
+                self._series("engine_step_seconds_total", round(step_seconds, 6), "time spent in engine step calls since server start", "counter"),
+            ))
+        return out
 
     def _prompt_cache_lines(self, se):
         out = ["# HELP qengine_prompt_cache_requests_total requests by where their cached prompt prefix came from\n"

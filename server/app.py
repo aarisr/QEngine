@@ -1131,10 +1131,17 @@ class Admission:
         # prefill cost of the queued requests: prompt tokens minus what the caches hold
         # (engine probe, no side effects; refreshed at most twice a second)
         e = self.e
+        timer = getattr(getattr(self.g, "metrics", None), "probe_timer", False)
         for j in self.g.queue:
             if j.est is None or now - j.t_est > 0.5:
                 e.set_steering(*j.p.get("steering_sel", STEER_DEFAULT))  # (cached states are keyed by it)
-                j.est = len(j.ids) - e.probe_cached(j.ids)
+                if timer:
+                    started = _pc()
+                    cached = e.probe_cached(j.ids)
+                    self.g.metrics.probe_cached(_pc() - started)
+                    j.est = len(j.ids) - cached
+                else:
+                    j.est = len(j.ids) - e.probe_cached(j.ids)
                 j.t_est = now
 
     def pause_wait_of(self, j, background_active=False):
@@ -2237,7 +2244,11 @@ class Generator:
             self.cur_slot = j.slot
         ts = time.time()
         self.beat("step")
+        step_timer = self.metrics.probe_timer
+        step_started = _pc() if step_timer else 0.0
         toks = e.step()
+        if step_timer:
+            self.metrics.engine_step(_pc() - step_started)
         if not toks:
             self.cur_slot = -1
         tr("step", ts, 1, len(toks))
@@ -2787,7 +2798,11 @@ class Generator:
                     if STEP_PROF:
                         p0 = _pc()
                     lp.mark("pre")
+                    step_timer = self.metrics.probe_timer
+                    step_started = _pc() if step_timer else 0.0
                     toks = e.step()
+                    if step_timer:
+                        self.metrics.engine_step(_pc() - step_started)
                     lp.mark("call")
                     lp.n = (len(toks), 1)
                     if not toks:  # no token (paused, refused by the engine's slot check ...): resume explicitly next time
@@ -2818,7 +2833,11 @@ class Generator:
                     ts = time.time()
                     self.beat("batch step", self.call_limit("step", [j.slot for j in others]))
                     lp.mark("pre")
+                    step_timer = self.metrics.probe_timer
+                    step_started = _pc() if step_timer else 0.0
                     res = e.step_batch([j.slot for j in others])
+                    if step_timer:
+                        self.metrics.engine_step(_pc() - step_started)
                     lp.mark("call")
                     lp.n = (sum(len(r) for r in res), len(others))
                     tr("batch", ts, len(others), sum(len(r) for r in res))
