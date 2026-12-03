@@ -154,8 +154,13 @@ static int mask_pick(Mock* m, int row) {  // the token a constrained row emits (
     }
     return t;
 }
+static int think_end_token(void) {
+    const char* value = getenv("QE_MOCK_THINK_END");
+    return value && *value ? atoi(value) : 248069;
+}
 static int con_step(Mock* m, int* out) {
     const int* r = m->replies[m->cur];
+    int end = think_end_token();
     int kv = m->io[16] < 0 ? 0 : m->io[16] > 7 ? 7 : m->io[16];
     if (m->k <= 0) kv = 0;
     if (m->limit > 0 && kv + 1 > m->limit) kv = m->limit - 1;
@@ -164,9 +169,9 @@ static int con_step(Mock* m, int* out) {
         int t = mask_pick(m, row);
         out[c++] = t;
         push(m, t);
-        if (t == 248069)  // forced </think>: the scripted reply continues after its own
+        if (t == end)  // forced </think>: the scripted reply continues after its own
             for (int i = m->rpos; i < m->rlen[m->cur]; i++)
-                if (r[i] == 248069) { m->rpos = i + 1; break; }
+                if (r[i] == end) { m->rpos = i + 1; break; }
         if (row < kv && t != m->io[17 + row]) break;  // a draft the row did not confirm
     }
     m->io[0] = 0;

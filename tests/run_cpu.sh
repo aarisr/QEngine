@@ -3,8 +3,16 @@ set -euo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
+# python interpreter for the tests: the uv-managed .venv at the repo root (created below, gitignored), so the
+# devcontainer (deps only in the venv) and this host run the same code; without uv: system python3
+if command -v uv >/dev/null 2>&1; then
+    uv sync --locked --group runtime --group dev
+    py() { uv run --locked --group runtime --group dev python "$@"; }
+else
+    py() { python3 "$@"; }
+fi
 # fail fast when the interpreter lacks the python dependencies: a bare ModuleNotFoundError mid-run is otherwise
-python3 - <<'PY' || exit 2
+py - <<'PY' || exit 2
 import importlib.util, sys
 need = ("jinja2", "fastapi", "uvicorn", "numpy", "tokenizers", "pytest")
 missing = [m for m in need if importlib.util.find_spec(m) is None]
@@ -16,19 +24,19 @@ if missing:
 print("python dependencies: ok")
 PY
 
-python3 tests/test_assets.py
-python3 tests/test_loop_guard.py
-python3 tests/test_metrics_nvml_gate.py
-python3 tests/test_metrics_queue_wait.py
-python3 tests/test_metrics_restore_stats.py
-python3 tests/test_metrics_sibling_rescan.py
-python3 tests/test_protect_ids.py
-python3 -m pytest -q tests/test_env.py::test_env_writes tests/test_env.py::test_python
-python3 tests/test_qtrace_engine_replay.py
-python3 tests/test_char_prometheus.py
-python3 tests/test_char_pool_info.py
-python3 tests/test_char_cache_admin.py
-python3 -m pytest -q tests/test_probe_timer.py tests/test_script_start.py tests/test_harmony_chunks.py
+py tests/test_assets.py
+py tests/test_loop_guard.py
+py tests/test_metrics_nvml_gate.py
+py tests/test_metrics_queue_wait.py
+py tests/test_metrics_restore_stats.py
+py tests/test_metrics_sibling_rescan.py
+py tests/test_protect_ids.py
+py -m pytest -q tests/test_env.py::test_env_writes tests/test_env.py::test_python
+py tests/test_qtrace_engine_replay.py
+py tests/test_char_prometheus.py
+py tests/test_char_pool_info.py
+py tests/test_char_cache_admin.py
+py -m pytest -q tests/test_probe_timer.py tests/test_script_start.py tests/test_harmony_chunks.py
 
 docker run --rm -i --network=none --cpus=8 --memory=16g -v "$ROOT":/r:ro nvidia/cuda:13.1.1-devel-ubuntu24.04 bash -s <<'CONTAINER'
 set -euo pipefail
@@ -68,3 +76,13 @@ g++ -O1 -std=c++20 -pthread -I/r/src -I/r/src/gptoss /r/tests/gptoss_capi_unit.c
 echo "RUN gptoss_capi_unit"
 (cd /tmp/qe-cpu && ./gptoss_capi_unit)
 CONTAINER
+
+fixture=$(mktemp -d)
+trap 'rm -rf "$fixture"' EXIT
+flash_model="$fixture/flash"
+logprobs_model="$fixture/logprobs"
+mkdir -p "$flash_model" "$logprobs_model"
+py tests/model_fixture.py "$flash_model"
+logprobs_think_end=$(py tests/model_fixture.py --model-type qwen3 "$logprobs_model")
+QE_MOCK_MODEL="$flash_model" py -m pytest -q tests/test_dependency_pins.py
+QE_MOCK_MODEL="$flash_model" QE_MOCK_LOGPROBS_MODEL="$logprobs_model" QE_MOCK_THINK_END="$logprobs_think_end" py tests/test_server_mock.py

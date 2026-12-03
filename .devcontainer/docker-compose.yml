@@ -1,0 +1,30 @@
+services:
+  dev:
+    image: python:3.12.12-slim-bookworm
+    command: sleep infinity
+    volumes:
+      - ..:/workspace
+    working_dir: /workspace
+    depends_on:
+      - mock-server
+      - prometheus
+
+  mock-server:
+    image: python:3.12.12-slim-bookworm
+    command: ["sh", "-c", "apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/* && until [ -e .venv/.qengine-ready ]; do sleep 1; done; exec .venv/bin/python tests/e2e/mock_server.py"]
+    volumes:
+      - ..:/workspace
+    working_dir: /workspace
+    expose:
+      - "8080"
+      - "9393"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    expose:
+      - "9090"
+
