@@ -1,0 +1,207 @@
+section	item	kind	evidence	notes
+api	qe_adapt_stats	both	tier 11 | ret void | args ['vp', 'l64p'] | impl src/capi.cpp | sigs no | mock no | sim no	refs: tests/test_prom_spec.py
+api	qe_archive_info	both	tier 6 | ret void | args ['vp', 'dp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/test_char_pool_info.py
+api	qe_archive_more	both	tier 5 | ret i | args ['vp', 'l64'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/gptoss_cache_cpu.cpp, tests/gptoss_capi_unit.cpp, tests/inkling_cache_cpu.cpp
+api	qe_background_pause_stats	both	tier 6 | ret void | args ['vp', 'l64p', 'dp'] | impl src/capi.cpp | sigs no | mock no | sim no	refs: tests/test_char_pool_info.py
+api	qe_ban_tokens	both	tier 8 | ret void | args ['vp', 'i', 'ip', 'i'] | impl src/capi.cpp | sigs yes | mock MOCK_GRAMMAR/MOCK_BAN | sim no	refs: tests/mock_engine.c, tests/test_tool_choice.py
+api	qe_can_admit	both	tier 1 | ret i | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock !MOCK_TIER0 | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tools/testkit/inventory.py, tools/testkit/sim_engine.c
+api	qe_capture	both	tier 10 | ret i | args ['vp', 'ip', 'i', 'i', 'fp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_class_admission_allowed	both	tier 1 | ret i | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_constrain	both	tier 8 | ret void | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock MOCK_GRAMMAR | sim no	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c
+api	qe_constrained	both	tier 8 | ret i | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock MOCK_GRAMMAR | sim no	refs: tests/mock_engine.c
+api	qe_conv_list	both	tier 2 | ret i | args ['vp', 'l64p', 'i'] | impl src/flash/flash_capi.cpp | sigs yes | mock no | sim no	refs: tests/test_char_pool_info.py, tests/test_sched.py
+api	qe_create	both	tier 0 | ret vp | args ['cp', 'cp', 'i', 'cp'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/common.py, tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tests/test_ar_defer.py, tests/test_cache.py, tests/test_inkling_ctx.py, tests/test_prefill_precision.py, tests/test_sampling.py, tests/test_slots.py, tests/test_spec_long.py, tools/testkit/sim_engine.c
+api	qe_destroy	both	tier 0 | ret void | args ['vp'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/common.py, tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tests/test_ar_defer.py, tests/test_cache.py, tests/test_prefill_precision.py, tests/test_sampling.py, tests/test_slots.py, tests/test_spec_long.py, tools/testkit/sim_engine.c
+api	qe_disk_flush	both	tier 5 | ret i | args ['vp', 'd'] | impl src/flash/flash_capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_draft_stats	both	tier 11 | ret void | args ['vp', 'i', 'l64p'] | impl src/capi.cpp | sigs no | mock no | sim no	refs: tests/test_prom_spec.py
+api	qe_drafts	both	tier 7 | ret i | args ['vp', 'i', 'ip'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_drv_gate	both	tier 1 | ret i | args ['i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/drv_gate_unit.cpp, tools/testkit/inventory.py
+api	qe_host_mem_info	both	tier 1 | ret i | args ['vp', 'cp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_kv_in_ram	both	tier 1 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock !MOCK_TIER0 | sim yes	refs: tests/mock_engine.c, tests/test_server_mock.py, tools/testkit/sim_engine.c
+api	qe_last_copied	both	tier 4 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/gptoss_capi_unit.cpp
+api	qe_last_from_archive	both	tier 4 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/gptoss_capi_unit.cpp
+api	qe_last_reused	both	tier 0 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tests/test_cache.py, tests/test_slots.py, tools/testkit/sim_engine.c
+api	qe_last_slot	both	tier 0 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tests/test_slots.py, tools/testkit/sim_engine.c
+api	qe_live_prefix_positions	both	tier 1 | ret ?long | args ['vp'] | impl src/flash/flash_capi.cpp | sigs no | mock no | sim no	refs: -
+api	qe_logits_capture	both	tier 8 | ret void | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock MOCK_GRAMMAR | sim no	refs: tests/mock_engine.c
+api	qe_logits_read	both	tier 8 | ret i | args ['vp', 'i', 'i', 'fp'] | impl src/capi.cpp | sigs yes | mock MOCK_GRAMMAR | sim no	refs: tests/mock_engine.c
+api	qe_mask_buffer	both	tier 8 | ret up | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock MOCK_GRAMMAR | sim no	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c
+api	qe_max_context	both	tier 0 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/mock_engine.c, tools/testkit/sim_engine.c
+api	qe_mem_guard	both	tier 5 | ret void | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/gptoss_cache_cpu.cpp, tests/gptoss_capi_unit.cpp, tests/inkling_cache_cpu.cpp
+api	qe_mem_pressure	both	tier 5 | ret void | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_num_archives	both	tier 5 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/gptoss_capi_unit.cpp
+api	qe_num_disk_archives	both	tier 5 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_num_parked	both	tier 1 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_num_pinned	both	tier 4 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_num_prefills	both	tier 2 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/gptoss_capi_unit.cpp, tools/testkit/sim_engine.c
+api	qe_num_slots	both	tier 1 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock !MOCK_TIER0 | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tests/test_slots.py, tools/testkit/sim_engine.c
+api	qe_park	both	tier 1 | ret i | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_park_drop	both	tier 1 | ret void | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_pause_for	both	tier 1 | ret i | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/pool_order_unit.cpp, tests/test_sched.py, tools/testkit/inventory.py, tools/testkit/sim_engine.c
+api	qe_persist	both	tier 5 | ret void | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_pool_counters	both	tier 6 | ret void | args ['vp', 'l64p'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/test_char_pool_info.py, tests/test_sched.py
+api	qe_pool_tokens	both	tier 1 | ret ?long | args ['vp'] | impl src/capi.cpp | sigs yes | mock !MOCK_TIER0 | sim yes	refs: tests/mock_engine.c, tests/test_server_mock.py, tools/testkit/inventory.py, tools/testkit/sim_engine.c
+api	qe_prefill_cancel	both	tier 0 | ret void | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tools/testkit/sim_engine.c
+api	qe_prefill_chunk	both	tier 2 | ret i | args ['vp'] | impl src/gptoss/gptoss_capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_prefill_more	both	tier 2 | ret i | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tools/testkit/sim_engine.c
+api	qe_prefill_more_slot	both	tier 2 | ret i | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/gptoss_capi_unit.cpp, tools/testkit/sim_engine.c
+api	qe_prefill_multi	both	tier 2 | ret i | args ['vp', 'ip', 'i', 'i', 'ip'] | impl src/flash/flash_capi.cpp | sigs yes | mock no | sim no	refs: tests/test_sched.py, tools/testkit/inventory.py
+api	qe_prefill_multi_caps	both	tier 2 | ret i | args ['vp', 'ip', 'i', 'i', 'ip', 'ip'] | impl src/flash/flash_capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_prefill_pass_bound	both	tier 2 | ret i | args ['vp'] | impl src/flash/flash_capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_prefill_pos	both	tier 2 | ret i | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/gptoss_capi_unit.cpp, tools/testkit/sim_engine.c
+api	qe_probe_cached	both	tier 4 | ret i | args ['vp', 'ip', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/gptoss_capi_unit.cpp
+api	qe_protect_ids	both	tier 1 | ret void | args ['vp', 'ip', 'i'] | impl src/inkling/ink_capi.cpp | sigs yes | mock no | sim no	refs: tests/test_protect_ids.py
+api	qe_release	both	tier 0 | ret void | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tools/testkit/sim_engine.c
+api	qe_reset	both	tier 1 | ret void | args ['vp'] | impl src/capi.cpp | sigs yes | mock !MOCK_TIER0 | sim yes	refs: tests/common.py, tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tests/test_ar_defer.py, tests/test_cache.py, tests/test_slots.py, tools/testkit/sim_engine.c
+api	qe_resume	both	tier 3 | ret void | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/gptoss_capi_unit.cpp, tools/testkit/sim_engine.c
+api	qe_set_class	both	tier 4 | ret void | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_set_concurrent	both	tier 3 | ret void | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/gptoss_capi_unit.cpp, tools/testkit/sim_engine.c
+api	qe_set_limit	both	tier 1 | ret void | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock !MOCK_TIER0 | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tools/testkit/sim_engine.c
+api	qe_set_lookahead	both	tier 1 | ret void | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_set_no_ahead	both	tier 7 | ret void | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_set_no_lookup	both	tier 0 | ret void | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_set_penalty	both	tier 0 | ret void | args ['vp', 'f', 'f', 'ip', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/gptoss_capi_unit.cpp
+api	qe_set_prio	both	tier 4 | ret void | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_set_sampling	both	tier 0 | ret void | args ['vp', 'f', 'f', 'i', 'f', 'u64'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tests/test_sampling.py, tools/testkit/sim_engine.c
+api	qe_set_steering	both	tier 10 | ret i | args ['vp', 'i', 'f'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_set_steering_ex	both	tier 10 | ret i | args ['vp', 'i', 'f', 'i', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_slot_info	both	tier 6 | ret void | args ['vp', 'i', 'l64p'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/test_char_pool_info.py
+api	qe_spec_io	both	tier 8 | ret ip | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock MOCK_GRAMMAR | sim no	refs: tests/mock_engine.c
+api	qe_spec_step	both	tier 0 | ret i | args ['vp', 'ip'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/common.py, tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tests/test_cache.py, tests/test_slots.py, tools/testkit/sim_engine.c, tools/testkit/test_sim_sched.py
+api	qe_start3	both	tier 0 | ret i | args ['vp', 'ip', 'i', 'i', 'u64', 'i'] | impl src/capi.cpp | sigs yes | mock yes | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/mock_engine.c, tools/testkit/sim_engine.c
+api	qe_start_begin	both	tier 2 | ret i | args ['vp', 'ip', 'i', 'i', 'u64', 'i', 'vp', 'i', 'ip', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/gptoss_capi_unit.cpp, tests/kv_evict_unit.cpp, tests/mock_engine.c, tools/testkit/sim_engine.c
+api	qe_start_finish	both	tier 2 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tools/testkit/sim_engine.c
+api	qe_start_finish_slot	both	tier 2 | ret i | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/gptoss_capi_unit.cpp, tools/testkit/sim_engine.c
+api	qe_start_mm	both	tier 9 | ret i | args ['vp', 'ip', 'i', 'i', 'u64', 'i', 'vp', 'i', 'ip', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_steer_info	both	tier 10 | ret cp | args ['vp'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_step_batch	both	tier 3 | ret void | args ['vp', 'ip', 'i', 'ip', 'ip'] | impl src/capi.cpp | sigs yes | mock no | sim yes	refs: tests/gptoss_capi_unit.cpp, tools/testkit/sim_engine.c, tools/testkit/test_sim_sched.py
+api	qe_trim	both	tier 7 | ret i | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: tests/gptoss_capi_unit.cpp
+api	qe_unpark	both	tier 1 | ret i | args ['vp', 'i', 'i', 'ip'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+api	qe_vocab	both	tier 1 | ret i | args ['vp'] | impl src/capi.cpp | sigs yes | mock !MOCK_TIER0 | sim yes	refs: tests/mock_engine.c, tools/testkit/sim_engine.c
+api	qe_warmup	both	tier 1 | ret d | args ['vp', 'i'] | impl src/capi.cpp | sigs yes | mock !MOCK_TIER0 | sim yes	refs: tests/mock_engine.c, tools/testkit/sim_engine.c
+api	qe_watch_stops	both	tier 7 | ret void | args ['vp', 'i', 'i'] | impl src/capi.cpp | sigs yes | mock no | sim no	refs: -
+tests	tests/check_decgemm_rows.py	e2e	defs ['batch'] | 0 check-labels	needs: model-path(optional)
+tests	tests/common.py	e2e	defs ['ints', 'generate'] | 0 check-labels	needs: model-path(optional)
+tests	tests/disconnect_resend.py	e2e	defs ['items', 'msgs', 'post', 'drop', 'turn', 'ok_answer'] | 0 check-labels	needs: none
+tests	tests/env_write_shim.c	unit	6 functions | ['threads', 'note', 'setenv', 'unsetenv', 'putenv', 'clearenv']	a mock/sim engine behind the C API
+tests	tests/mock_engine.c	unit	31 functions | ['push', 'banned', 'qe_create', 'qe_destroy', 'qe_max_context', 'qe_set_sampling', 'mask_pick', 'qe_start3', 'one_bit', 'allowed_bit', 'mask_pick', 'con_step']	a mock/sim engine behind the C API
+tests	tests/qe.py	e2e	defs ['_p', 'call', 'sync'] | 0 check-labels	needs: none
+tests	tests/run_cpu.sh	e2e	17 commands	needs a built engine + model (real run)
+tests	tests/test_admit_deadline.py	unit	defs ['_no_nvml', 'post_async'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_admit_fail.py	e2e	defs ['run'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_agents.py	e2e	defs ['tools', 'tool_use', 'tool_result', 'check', 'session', 'expect'] | 28 check-labels	needs: none
+tests	tests/test_ar_defer.py	e2e	defs [] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_archive.py	e2e	defs ['conv', 'gen'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_archive_evict.py	e2e	defs ['check', 'text', 'chat', 'conv', 'log'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_archive_hold.py	e2e	defs ['filler', 'enc', 'turn', 'gen'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_archive_races.py	e2e	defs ['gen', 'part', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_assets.py	e2e	defs ['serve', 'run', 'main'] | 0 check-labels	needs: none
+tests	tests/test_batch.py	e2e	defs ['alone'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_batch_churn.py	e2e	defs ['alone'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_bg_rearm.py	unit	defs ['check', 'fam_profile', 'main'] | 6 check-labels	needs: model-path(optional)
+tests	tests/test_cache.py	e2e	defs ['logits_after', 'run', 'compare', 'prep_B', 'prep_C', 'prep_D'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_cache_session.py	e2e	defs [] | 0 check-labels	needs: none
+tests	tests/test_char_cache_admin.py	unit	defs ['build', 'eq'] | 0 check-labels	needs: none
+tests	tests/test_char_pool_info.py	unit	defs ['make_engine', 'full_expected', 'zero_expected'] | 0 check-labels	needs: none
+tests	tests/test_char_prometheus.py	unit	defs ['_no_nvml', 'check', 'test_char_prometheus'] | 0 check-labels	needs: none
+tests	tests/test_class_qos.py	unit	defs ['_no_nvml', 'hdr', 'job', 'adm_with', 'pjob', 'test_class_qos'] | 0 check-labels	needs: none
+tests	tests/test_constrained.py	e2e	defs ['chat', 'run'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_content_markers.py	e2e	defs ['conv_plain', 'conv_markers', 'make_gen', 'old_ids', 'new_ids', 'strip_markers', 'atoms', 'check_model', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_crossslot.py	e2e	defs [] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_disconnect.py	unit	defs ['check', 'body', 'path', 'send_and_drop', 'request', 'main'] | 7 check-labels	needs: none
+tests	tests/test_disk_cache.py	e2e	defs ['prompts', 'gen', 'phase'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_disk_ckpt.py	e2e	defs ['start', 'stop', 'chat', 'log_lines', 'wait_log', 'files', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_disk_shared.py	e2e	defs ['start', 'stop', 'chat', 'log_lines', 'wait_count', 'count', 'files', 'stats_disk_bytes', 'xy', 'split_archives', 'md5', 'overflow', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_dsv4_qetop.py	unit	defs ['free_port', 'make_server', 'get', 'render', 'test_live', 'test_port_taken', 'test_off', 'test_bad_port', 'test_hook_failure', 'test_missing_fields'] | 0 check-labels	needs: none
+tests	tests/test_dsv4_shared.py	unit	defs ['_no_nvml', 'check', 'script', 'make', 'chat', 'want_text', 'main'] | 53 check-labels	needs: model-path(optional)
+tests	tests/test_env.py	e2e	defs ['env_write_problems', 'test_env_writes', 'test_server_import_threads', 'test_python', 'run_cpp', 'test_cpp', 'test_comm_rule', 'test_sample_rng', 'test_graph_oom', 'test_guard_rule', 'test_host_budget', 'test_host_pressure', 'test_kv_evict', 'test_page_out'] | 0 check-labels	needs: none
+tests	tests/test_evict_policy.py	e2e	defs ['filler', 'chat', 'sys_end', 'start', 'run', 'parallel', 'finish'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_flash_template.py	e2e	defs ['sha', 'render', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_flash_tokenizer.py	e2e	defs ['ref_flash', 'corpus', 'check', 'segmentwise', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_flash_toolcall.py	e2e	defs ['main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_flush_deadline.py	unit	defs ['_no_nvml', 'test_flush_deadline'] | 0 check-labels	needs: none
+tests	tests/test_fork.py	e2e	defs ['gen'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_fuzz.py	e2e	defs ['logits', 'rand_tokens', 'note'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_gemm.py	e2e	defs ['run'] | 0 check-labels	needs: none
+tests	tests/test_gemm_i8.py	e2e	defs ['make_w', 'make_x', 'quant_emul', 'relrms', 'glu_ref', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_gemv.py	e2e	defs ['unpack', 'bench', 'test_w4', 'test_w16'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_gluq.py	e2e	defs ['main'] | 0 check-labels	needs: none
+tests	tests/test_gptoss_cache_cpu.py	e2e	defs ['main'] | 0 check-labels	needs: none
+tests	tests/test_gptoss_server.py	unit	defs ['_no_nvml', 'check', 'think_budget_checks', 'main'] | 43 check-labels	needs: model-path(optional)
+tests	tests/test_grammar.py	e2e	defs ['allowed', 'walk', 'simulate'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_harmony_chunks.py	e2e	defs ['harmony', 'marked', 'outcome', 'test_split_start_marker_is_not_content', 'test_wait_header_chunking', 'test_seeded_malformed_streams'] | 0 check-labels	needs: none
+tests	tests/test_image_overlap.py	e2e	defs ['prompt', 'logits', 'alone'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_inkling_cache_cpu.py	e2e	defs ['main'] | 0 check-labels	needs: none
+tests	tests/test_inkling_ctx.py	e2e	defs ['check', 'devs', 'devices', 'rearm', 'ctx', 'parse', 'dense8_lines', 'slots_default'] | 45 check-labels	needs: none
+tests	tests/test_inkling_pool_full.py	e2e	defs ['check'] | 0 check-labels	needs: none
+tests	tests/test_inkling_toolcall.py	e2e	defs ['check'] | 6 check-labels	needs: none
+tests	tests/test_interleave.py	e2e	defs ['alone'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_json_utf8.py	unit	defs ['body', 'compact', 'with_uesc', 'mask_after', 'job', 'run'] | 0 check-labels	needs: none
+tests	tests/test_kv4_row.py	e2e	defs ['store', 'sign', 'rotate', 'decode', 'bound', 'check'] | 0 check-labels	needs: none
+tests	tests/test_loop_guard.py	e2e	defs ['call', 'tool', 'test_identical_tool_call', 'test_near_identical_probes', 'mem', 'test_batch_of_ids_is_no_loop', 'test_exact_repeat_with_same_result', 'test_same_call_new_output_is_no_loop', 'test_text_reply_repeat', 'test_short_replies_never', 'test_new_results_are_no_loop', 'test_human_steps_in', 'bash', 'test_polling_progress_is_no_loop', 'test_non_text_result_is_unknown', 'test_cycle_period_4', 'test_description_is_cosmetic', 'test_description_is_data_outside_shell_calls', 'test_harness_text_is_no_human', 'test_human_prev_and_key', 'test_edit_test_chain_is_no_loop', 'test_repeated_check_between_new_actions', 'test_no_tool_result_is_no_loop', 'test_whole_result_counts', 'test_near_copy_text', 'test_state_cost', 'firing_turns', 'test_schedule_is_the_same_for_every_period', 'test_add_note', 'test_last_reply_tokens'] | 0 check-labels	needs: none
+tests	tests/test_loop_guard_server.py	unit	defs ['_no_nvml', 'hist', 'hist_a', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_lsa_map.py	e2e	defs ['_fake_torch', 'make_pt', 'sha', 'run', 'app_cases', 'main'] | 0 check-labels	needs: none
+tests	tests/test_metrics_nvml_gate.py	e2e	defs [] | 0 check-labels	needs: none
+tests	tests/test_metrics_queue_wait.py	unit	defs ['_no_nvml', 'run', 'test_metrics_queue_wait'] | 0 check-labels	needs: none
+tests	tests/test_metrics_restore_stats.py	e2e	defs [] | 0 check-labels	needs: none
+tests	tests/test_metrics_sibling_rescan.py	e2e	defs [] | 0 check-labels	needs: none
+tests	tests/test_out16.py	e2e	defs ['main'] | 0 check-labels	needs: none
+tests	tests/test_parser_chunks.py	unit	defs ['outcome', 'parse', 'splits', 'cut', 'check_texts', 'check_tokens', 'run_job', 'check_job', 'forced_tc', 'check_forced_stops', 'check_think_control', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_pool.py	e2e	defs ['alone', 'logits'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_pool_replay.py	e2e	defs ['archive_tokens'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_preempt.py	e2e	defs ['alone'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_prefill_finite.py	e2e	defs [] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_prefill_precision.py	e2e	defs [] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_prefill_sweep.py	e2e	defs ['gen'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_prefix_reuse_200k.py	e2e	defs ['ask', 'other_traffic'] | 0 check-labels	needs: none
+tests	tests/test_prefix_reuse_http.py	e2e	defs ['words', 'ask', 'check', 'one'] | 0 check-labels	needs: none
+tests	tests/test_probe_timer.py	unit	defs ['test_probe_timer'] | 0 check-labels	needs: none
+tests	tests/test_prom_spec.py	unit	defs ['_no_nvml', 'prom', 'chat'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_protect_ids.py	e2e	defs ['check', 'main'] | 5 check-labels	needs: none
+tests	tests/test_q8.py	e2e	defs ['make_w', 'glu_w', 'gemv', 'bits', 'interleave_ref', 'check_decode', 'check_gemm', 'bench', 'main'] | 0 check-labels	needs: none
+tests	tests/test_qetop_prefill.py	unit	defs ['_no_nvml', 'check', 'render', 'main', 'test_qetop_prefill'] | 19 check-labels	needs: none
+tests	tests/test_qtrace_engine_mock.py	unit	defs [] | 0 check-labels	needs: none
+tests	tests/test_qtrace_engine_replay.py	unit	defs [] | 0 check-labels	needs: none
+tests	tests/test_reasoning_effort.py	e2e	defs ['effort_of', 'render', 'test_template_kwargs', 'test_render', 'parse', 'test_args', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_reply_end_snapshot.py	e2e	defs ['test_check_done_snapshots_after_stop_trim_before_done_and_release'] | 0 check-labels	needs: none
+tests	tests/test_reply_limit.py	e2e	defs ['prompt', 'check', 'next_turn', 'single', 'gen', 'cut_reply'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_rope_table.py	e2e	defs ['engine', 'reference'] | 0 check-labels	needs: none
+tests	tests/test_sampling.py	e2e	defs ['dist', 'tv'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_sampling_deep.py	e2e	defs ['sample', 'tv'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_sched.py	unit	defs ['job', 'gen', 'check', 'half', 'inflight', 'batch', 'run', 'fresh', 'pj', 'test_sched'] | 79 check-labels	needs: model-path(optional)
+tests	tests/test_script_start.py	unit	defs ['test_script_start'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_server_mock.py	unit	defs ['_no_nvml', 'build_mock', 'sse_events', 'run', 'check_disk_cache_flag', 'check_effort_none', 'check_logprobs', 'check_window_pool', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_session_hash.py	unit	defs ['_no_nvml', 'hdr', 'chat'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_shared_prefix.py	e2e	defs ['filler', 'chat', 'sys_end', 'forced_logits', 'near_tie', 'alone'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_skinny.py	e2e	defs ['check', 'real', 'synth'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_slots.py	e2e	defs ['gen', 'first_logits'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_spec_long.py	e2e	defs [] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_sse_keepalive.py	unit	defs ['check', 'raw_request', 'stream_text', 'main'] | 1 check-labels	needs: none
+tests	tests/test_think_budget.py	unit	defs ['_no_nvml', 'sse', '_synthetic', 'rendered_effort', 'effort_units', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_tool_choice.py	unit	defs ['_no_nvml', 'sse', 'oai_stream', 'ant_stream', 'units', 'check_header', 'build', 'server', 'masked', 'banned', 'fallback', 'main'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_tool_order.py	unit	defs ['tool', 'reorder_keys', 'common', 'check_template', 'check_parse', 'check_canonical'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_toolcall_parse.py	e2e	defs ['call', 'log'] | 0 check-labels	needs: none
+tests	tests/test_toolcall_sampling.py	e2e	defs ['archive_tokens', 'prompt_of', 'verdict', 'run'] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_vision_ref.py	e2e	defs [] | 0 check-labels	needs: model-path(optional)
+tests	tests/test_vision_server.py	e2e	defs ['post', 'b64', 'second_image', 'chat', 'check', 'img_req'] | 7 check-labels	needs: none
+tests	tests/test_w8.py	e2e	defs [] | 0 check-labels	needs: none
+tests	tests/test_yarn_fingerprint.py	e2e	defs ['prompt', 'phase'] | 0 check-labels	needs: model-path(optional)
+tests	tools/qtrace/engine_mock.py	tool	defs []	replay/sim tooling (see domain:trace replay)
+tests	tools/qtrace/engine_replay.py	tool	defs ['load_window', 'compare_decisions', '_emit', 'replay', 'main']	replay/sim tooling (see domain:trace replay)
+tests	tools/qtrace/slotlog_to_qtrace.py	tool	defs ['ts', 'num', 'parse', 'parent_of', 'main']	replay/sim tooling (see domain:trace replay)
+tests	tools/testkit/capi_drift.py	tool	defs ['strip_comments', 'split_args', 'balanced', 'canon_c_type', 'parse_header', 'ctypes_tok', 'parse_sigs', 'parse_defs', 'parse_real', 'parse_mock', 'types_match', 'args_match', 'main']	replay/sim tooling (see domain:trace replay)
+tests	tools/testkit/inventory.py	tool	defs ['scan_refs', 'py_test_items', 'sh_test_items', 'main']	replay/sim tooling (see domain:trace replay)
+tests	tools/testkit/sim_engine.c	unit	30 qe_* exports | ['qe_create', 'qe_destroy', 'qe_max_context', 'qe_set_sampling', 'qe_start3_impl', 'qe_start3', 'qe_last_reused', 'qe_last_slot', 'qe_spec_step', 'qe_release', 'qe_prefill_cancel', 'qe_vocab']	simulator behind the C API
+tests	tools/testkit/test_sim_sched.py	tool	defs ['build_sim', 'run_policy', 'main']	replay/sim tooling (see domain:trace replay)
+domain	scheduler admission (queue order, backfill, starvation)	unit	covered: tests/test_sched.py	app.Admission: admit ordering by size+age, backfill past a request that does not fit, starvation guard | gap: none (extensive)
+domain	scheduler pause/park order (pool order, cut-ins)	both	covered: tests/test_sched.py, tests/mock_engine.c	qe_pause_for semantics + server side: who pauses whom, pause_wait, paused-slot room, park/resume state | gap: real-memory effect of a pause is GPU-only; logic is unit-covered
+domain	prefill batching / cut-in share / credit rule	unit	covered: tests/test_sched.py	qe_prefill_multi row picker, --long-share credit, full passes, QaSplit time split (27B profile) | gap: none for the logic; batch timing is GPU-only
+domain	KV pool accounting	both	covered: tests/test_sched.py, tests/mock_engine.c	pool admission (qe_can_admit/qe_pool_tokens), admission order, pool exhaustion | gap: none for accounting; GPU memory pressure is GPU-only
+domain	C API contract (the qe_* ABI)	both	covered: tools/testkit/capi_drift.py	header vs engine.py SIGS vs the real implementation vs the mocks: symbols, signatures, gates | gap: 21 symbols bound by engine.py are undocumented in the header (drift check D5)
+domain	server request handling (sessions, streaming, limits)	e2e	covered: tests/test_server_mock.py	server/app.py over the HTTP surface with a mock engine: request lifecycle, set_limit, release | gap: real-model token flow is e2e/GPU
+domain	server over the real engine (inference correctness)	e2e	covered: tests/run_cpu.sh	end-to-end inference against a real model build (CPU or GPU) | gap: run_cpu.sh needs a built engine + model weights; not in CI here
+domain	engine-decision logic (spec decode, steering, archiving, sampling policy)	unit	covered: tests/test_sched.py (partial)	pure logic units that decide behaviour: spec-decode acceptance, steering policy, archive order, sampling parameters | gap: most units have no dedicated unit test: the fork gap (out/purelogic.md inventory)
+domain	kernel numerics (attention, gemm, sampling kernels, MTP)	GPU-only	covered: -	CUDA kernel correctness and numerics | gap: none: GPU-only, needs a GPU + a reference
+domain	driver/driver-selection behaviour	GPU-only	covered: tests/run_cpu.sh (smoke)	GPU detection, VRAM sizing, driver fallback (qe_drv_gate) | gap: none dedicated
+domain	performance (step time, throughput, latency)	both	covered: tools/testkit/test_sim_sched.py, tools/qtrace/score.sh	step-time model + scheduler policy comparison: unit (virtual-clock simulator) and GPU-only (real timing) | gap: simulator model uncalibrated against a real device (perf triage: record shapes+timings, replay, calibrate, state error)
+domain	trace replay / scoring	e2e	covered: tools/qtrace/engine_replay.py, tools/qtrace/engine_mock.py, tests/test_qtrace_engine_replay.py	record a trace, replay it through the engine (mock or real), score the difference | gap: real-device traces are e2e/GPU; mock replay is e2e-CPU
