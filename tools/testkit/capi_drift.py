@@ -85,6 +85,8 @@ def canon_c_type(t):
     star = "*" in t
     t = t.replace("*", "").strip()
     t = re.sub(r"\s+", " ", t).strip()
+    if re.match(r"^\w[\w ]*\(\s*\*?\s*\w+\s*\)\s*\(", t):
+        return "vp"  # T (*f)(args): a function pointer is a pointer for matching purposes
     t = re.sub(r"\s+[A-Za-z_][A-Za-z_0-9]*$", "", t)  # drop a trailing parameter name
     if t == "unsigned long long":
         return "u64"
@@ -106,7 +108,7 @@ def canon_c_type(t):
 
 
 RET_PAT = r"(?:unsigned\s+long\s+long|long\s+long|(?:const\s+)?[A-Za-z_][A-Za-z_0-9]*(?:\s*\*)?)"
-DEF_RE = re.compile(r"^(" + RET_PAT + r")\s+(qe_[a-z0-9_]+)\s*\(", re.M)  # column-0 definitions
+DEF_RE = re.compile(r"^(?:__attribute__\s*\(\([\w\"(),\s]*\)\)\s*)*(" + RET_PAT + r")\s+(qe_[a-z0-9_]+)\s*\(", re.M)
 HDR_RE = re.compile(r"(" + RET_PAT + r")\s+(qe_[a-z0-9_]+)\s*\(")  # the header body is flattened
 
 
