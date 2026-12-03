@@ -21,10 +21,11 @@ START, END, MESSAGE, CHANNEL, CONSTRAIN, CALL, RETURN = (mark(t) for t in TAGS)
 _RECIPIENT = re.compile(r"to=([^\s<﷑]+)")
 
 
-def _partial(s):
-    """length of the longest suffix of s that is a proper prefix of an end tag (a tag split across two feeds)"""
-    for n in range(min(len(s), len(RETURN) - 1), 0, -1):
-        if any(t.startswith(s[-n:]) for t in (END, CALL, RETURN)):
+def _partial(s, tags=(END, CALL, RETURN)):
+    """Length of the longest suffix that is a proper prefix of a control tag."""
+    for n in range(min(len(s), len(CHANNEL) - 1), 0, -1):
+        tail = s[-n:]
+        if any(t.startswith(tail) for t in tags):
             return n
     return 0
 
@@ -167,6 +168,7 @@ class HarmonyParser:
         self.promoted = False
         self.mode = "reasoning"   # (app.Parser's attribute: the kind of the current body)
         self.bad = 0              # headers that did not parse (degraded to content)
+        self.wait_content = False  # non-whitespace content emitted since the last message ended
 
     def _begin(self):
         h = self.head
@@ -196,15 +198,24 @@ class HarmonyParser:
                 if self.state == "wait":
                     k = self.buf.find(START)
                     c = self.buf.find(CHANNEL)
-                    if c >= 0 and (k < 0 or c < k) and not self.buf[:c].strip():
+                    if c >= 0 and (k < 0 or c < k) and not self.wait_content and not self.buf[:c].strip():
                         # a header without its <|start|> (review L9): the header, not text
                         self.buf = self.buf[c:]
                         self.state = "header"
                         continue
                     if k < 0:   # text outside a message (a model that skipped <|start|>): content
-                        if final or len(self.buf) > 64:
+                        if final:
                             out.append(("content", self.buf))
                             self.buf = ""
+                        elif len(self.buf) > 64:
+                            hold = _partial(self.buf, (START, CHANNEL))
+                            end = len(self.buf) - hold
+                            literal = self.buf[:end]
+                            # Leading whitespace may still belong to a start-less channel header.
+                            if self.wait_content or literal.strip():
+                                out.append(("content", literal))
+                                self.buf = self.buf[end:]
+                                self.wait_content = True
                         break
                     if k:
                         out.append(("content", self.buf[:k]))
@@ -239,6 +250,7 @@ class HarmonyParser:
                 self.tool_text += CALL
             self.buf = self.buf[k + len(tag):]
             self.state = "wait"
+            self.wait_content = False
         if final and self.kind == "tool" and self.state == "body" and not self.tool_text.endswith(CALL):
             self.tool_text += CALL   # (the reply ended at <|call|>, an end token the parser never sees)
         return [(k, unmark(t)) for k, t in out if t]
