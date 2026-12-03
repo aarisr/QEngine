@@ -39,6 +39,11 @@ py tests/test_char_pool_info.py
 py tests/test_char_cache_admin.py
 py tests/test_class_qos.py
 py -m pytest -q tests/test_probe_timer.py tests/test_script_start.py tests/test_harmony_chunks.py
+# testkit: C API drift check (header vs bindings vs implementation vs mocks) and the virtual-clock
+# scheduler simulation (gcc-built sim engine; the serial policy must fail on purpose, the script asserts the split)
+py tools/testkit/capi_drift.py
+py tools/testkit/test_sim_sched.py --policy both
+
 
 docker run --rm -i --network=none --cpus=8 --memory=16g -v "$ROOT":/r:ro nvidia/cuda:13.1.1-devel-ubuntu24.04 bash -s <<'CONTAINER'
 set -euo pipefail
