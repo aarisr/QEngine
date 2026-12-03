@@ -35,7 +35,7 @@ import engine  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 assert app.NO_ROOM_S == 10 and app.START_RETRY_S == 60, (app.NO_ROOM_S, app.START_RETRY_S)  # the defaults
-app.NO_ROOM_S = 1.0  # (read at run time; the test stays short)
+app.genloop.NO_ROOM_S = 1.0  # (read at run time; the test stays short)
 
 so = os.path.join(TMP, "mock.so")
 subprocess.check_call(["gcc", "-O2", "-shared", "-fPIC", "-o", so, os.path.join(HERE, "mock_engine.c")])

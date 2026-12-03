@@ -47,7 +47,7 @@ def test_probe_timer(monkeypatch, tmp_path):
     gen.no_progress = lambda job, count: None
     job = types.SimpleNamespace(slot=0, finished=False, feed=lambda tokens: None)
     times = iter((10.0, 10.25))
-    monkeypatch.setattr(app, "_pc", lambda: next(times))
+    monkeypatch.setattr(app.genloop, "_pc", lambda: next(times))
     assert gen.step_logprobs(job, [job], lambda *args: None) == 1
     p = m.prometheus()
     assert "qengine_probe_cached_calls_total 1" in p
