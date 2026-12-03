@@ -18,13 +18,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
+
+// TIER 4 / 5 / 6 / 11 additions for the server's scheduler tests: priority classes (qe_set_class ...
+// qe_pool_counters), the fake archive store under QE_MOCK_ARCHIVE_DIR (archives.log = persisted archives,
+// next = a non-empty file while qe_archive_more has more to archive; QE_MOCK_RESTORE_N / QE_MOCK_RESTORE_TIER:
+// the next N starts are archive restores, tier ram/disk) and admission slots (QE_MOCK_SLOTS, default 1:
+// qe_can_admit is also gated on the active starts below it). Log lines, on the same QE_MOCK_LOG file:
+// "S <seq>" at a start3 (seq = start number of the engine), "R <seq>" at release, "RESTORE <n>" at a start
+// that restored from the archive (n tokens), "C <cls>", "CA <cls>", "P <n> <cls>", "RES", "CANCEL",
+// "PERSIST", "FLUSH".
 typedef struct {
     int max_t, k, reused, nseq, cap;
     int* seq;
     int** replies;
     int* rlen;
-    int nrep, next, cur, rpos, limit;
+    int nrep, next, cur, rpos, limit, starts, cls, arch, max_slots;
     FILE* log;
 #ifdef MOCK_GRAMMAR
     unsigned* mask;
@@ -35,7 +45,6 @@ typedef struct {
     int ban[8], nban;
 #endif
 } Mock;
-
 static void push(Mock* m, int t) {
     if (m->nseq == m->cap) {
         m->cap = m->cap ? m->cap * 2 : 4096;
@@ -51,11 +60,39 @@ static int banned(const Mock* m, int t) {
 }
 #endif
 
+static int n_active;     // (active sequences: start3 admits one, release frees it; qe_can_admit counts them)
+static int restore_used; // (QE_MOCK_RESTORE_N: starts already marked as archive restores)
+static long long rs_hits, rs_tokens, rs_own_hits, rs_own_tokens, rs_or_h, rs_or_t, rs_od_h, rs_od_t;
+
+static int archive_dir(char* buf, int n) {
+    const char* d = getenv("QE_MOCK_ARCHIVE_DIR");
+    if (!d || !*d) return 0;
+    snprintf(buf, n, "%s", d);
+    return 1;
+}
+
+static int file_lines(const char* path) {  // lines of a file (0 when absent)
+    FILE* f = fopen(path, "r");
+    if (!f) return 0;
+    int c = 0;
+    char buf[4096];
+    while (fgets(buf, sizeof buf, f)) c++;
+    fclose(f);
+    return c;
+}
+
+static int file_nonempty(const char* path) {
+    struct stat st;
+    return !stat(path, &st) && st.st_size > 0;
+}
+
 void* qe_create(const char* model_dir, const char* devices, int max_t, const char* split) {
     (void)model_dir, (void)devices, (void)split;
     Mock* m = calloc(1, sizeof(Mock));
     m->max_t = max_t > 0 ? max_t : 262144;
     const char* sp = getenv("QE_MOCK_SCRIPT");
+    const char* sl = getenv("QE_MOCK_SLOTS");
+    m->max_slots = sl && *sl ? atoi(sl) : 1;
     FILE* f = sp ? fopen(sp, "r") : NULL;
     if (!f) return NULL;
     char* line = NULL;
@@ -92,6 +129,28 @@ int qe_start3(void* e, const int* ids, int n, int k, unsigned long long affinity
     Mock* m = e;
     (void)affinity, (void)hint;
     if (n <= 0 || n > m->max_t) return -1;
+    n_active++;
+    m->starts++;
+    m->arch = 0;
+    const char* rn = getenv("QE_MOCK_RESTORE_N");
+    if (rn && *rn) {  // (QE_MOCK_RESTORE_N: the next N starts restore from the archive)
+        const int budget = atoi(rn);
+        if (restore_used < budget) {
+            restore_used++;
+            const char* rt = getenv("QE_MOCK_RESTORE_TIER");
+            int tier = rt && *rt ? atoi(rt) : 0;
+            if (tier < 0 || tier > 1) tier = 0;
+            rs_hits++, rs_tokens += n, rs_own_hits++, rs_own_tokens += n;
+            if (tier) rs_od_h++, rs_od_t += n;
+            else rs_or_h++, rs_or_t += n;
+            m->arch = 1;
+        }
+    }
+    if (m->log) {
+        fprintf(m->log, "ST %d\n", m->starts);
+        if (m->arch) fprintf(m->log, "RESTORE %d\n", n);
+        fflush(m->log);
+    }
     int l = 0;
     while (l < m->nseq && l < n && m->seq[l] == ids[l]) l++;
     m->reused = l < n ? l : n - 1;
@@ -212,25 +271,25 @@ int qe_last_reused(void* e) { return ((Mock*)e)->reused; }
 int qe_last_slot(void* e) { (void)e; return 0; }
 void qe_release(void* e, int slot) {
     (void)slot;
+    Mock* m = e;
+    if (n_active > 0) n_active--;
+    if (m->log) fprintf(m->log, "R %d\n", m->starts), fflush(m->log);
 #ifdef MOCK_BAN
-    ((Mock*)e)->nban = 0;  // (the engines: qe_release and the next qe_start_begin clear it)
+    m->nban = 0;  // (the engines: qe_release and the next qe_start_begin clear it)
 #endif
 #ifdef MOCK_GRAMMAR
-    Mock* m = e;
     m->con = 0;
     if (m->log && m->ncon) fprintf(m->log, "C %d\n", m->ncon), fflush(m->log);
     m->ncon = 0;
-#else
-    (void)e;
 #endif
 }
 
 #ifndef MOCK_TIER0
 int qe_vocab(void* e) { (void)e; return 248320; }
-int qe_num_slots(void* e) { (void)e; return 1; }
+int qe_num_slots(void* e) { return ((Mock*)e)->max_slots; }
 long long qe_pool_tokens(void* e) { const char* v = getenv("QE_MOCK_POOL_NOW"); return v ? atoll(v) : ((Mock*)e)->max_t; }  // (QE_MOCK_POOL_NOW: the pool has shrunk to this)
 int qe_kv_in_ram(void* e) { (void)e; const char* v = getenv("QE_MOCK_KV_RAM"); return v && *v == '1'; }
-int qe_can_admit(void* e, int n) { return n <= ((Mock*)e)->max_t && !getenv("QE_MOCK_NO_ADMIT"); }  // (QE_MOCK_NO_ADMIT: a pool shrunk under VRAM pressure)
+int qe_can_admit(void* e, int n) { return n <= ((Mock*)e)->max_t && !getenv("QE_MOCK_NO_ADMIT") && n_active < ((Mock*)e)->max_slots; }
 void qe_set_limit(void* e, int slot, int tokens) { (void)slot; ((Mock*)e)->limit = tokens; }
 double qe_warmup(void* e, int modes) { (void)e, (void)modes; return 0.0; }
 void qe_reset(void* e) { ((Mock*)e)->nseq = 0; }
@@ -281,3 +340,136 @@ int qe_logits_read(void* e, int slot, int row, float* out) {
     return 248320;
 }
 #endif
+
+// TIER 4 / 5 / 6 / 11 for the server's scheduler tests: priority classes, the pause / resume pair and the
+// fake archive store (see the header comment for the environment and the log lines).
+void qe_set_class(void* e, int slot, int cls) {
+    Mock* m = e;
+    (void)slot;
+    m->cls = cls;
+    if (m->log) fprintf(m->log, "CL %d\n", cls), fflush(m->log);
+}
+int qe_class_admission_allowed(void* e, int cls, int reserved) {
+    (void)reserved;
+    Mock* m = e;
+    if (m->log) fprintf(m->log, "CA %d\n", cls), fflush(m->log);
+    return 1;
+}
+int qe_pause_for(void* e, int n, int cls) {
+    Mock* m = e;
+    if (m->log) fprintf(m->log, "PA %d %d\n", n, cls), fflush(m->log);  // the mock pauses nothing; it just records the pause
+    return 0;
+}
+void qe_resume(void* e, int slot) {
+    (void)slot;
+    Mock* m = e;
+    if (m->log) fprintf(m->log, "RES\n"), fflush(m->log);
+}
+void qe_prefill_cancel(void* e, int slot) {
+    (void)slot;
+    Mock* m = e;
+    if (m->log) fprintf(m->log, "CANCEL\n"), fflush(m->log);
+}
+int qe_num_archives(void* e) {
+    (void)e;
+    char d[1024], p[1200];
+    if (!archive_dir(d, sizeof d)) return 0;
+    snprintf(p, sizeof p, "%s/archives.log", d);
+    return file_lines(p);
+}
+int qe_num_disk_archives(void* e) {  // the mock writes its archives to the same file
+    (void)e;
+    char d[1024], p[1200];
+    if (!archive_dir(d, sizeof d)) return 0;
+    snprintf(p, sizeof p, "%s/archives.log", d);
+    return file_lines(p);
+}
+int qe_archive_more(void* e, long long budget) {  // 1: nothing left (the test toggles $QE_MOCK_ARCHIVE_DIR/next)
+    (void)budget;
+    char d[1024], p[1200];
+    if (!archive_dir(d, sizeof d)) return 0;
+    snprintf(p, sizeof p, "%s/next", d);
+    return file_nonempty(p);
+}
+void qe_persist(void* e) {
+    char d[1024], p[1200];
+    if (archive_dir(d, sizeof d)) {  // one archive entry per persist call
+        snprintf(p, sizeof p, "%s/archives.log", d);
+        FILE* f = fopen(p, "a");
+        if (f) fprintf(f, "1\n"), fclose(f);
+    }
+    Mock* m = e;
+    if (m->log) fprintf(m->log, "PERSIST\n"), fflush(m->log);
+}
+int qe_disk_flush(void* e, double seconds) {
+    (void)seconds;
+    Mock* m = e;
+    if (m->log) fprintf(m->log, "FLUSH\n"), fflush(m->log);
+    return 1;
+}
+int qe_num_tiers(void* e) {  // 0: this engine has no store (QE_MOCK_ARCHIVE_DIR unset)
+    (void)e;
+    char d[1024];
+    return archive_dir(d, sizeof d) ? 2 : 0;
+}
+const char* qe_tier_name(void* e, int i) {
+    (void)e;
+    if (i == 0) return "ram";
+    if (i == 1) return "disk";
+    return NULL;
+}
+int qe_tier_info(void* e, int i, double* out) {  // out[4] = {bytes, objects, evictions, cap}
+    (void)e;
+    if (i < 0 || i > 1) return 0;
+    char d[1024], p[1200];
+    int n = 0;
+    if (archive_dir(d, sizeof d)) {
+        snprintf(p, sizeof p, "%s/archives.log", d);
+        n = file_lines(p);
+    }
+    out[0] = (double)(n * 1048576);
+    out[1] = (double)n;
+    out[2] = 0.0;
+    out[3] = 1e9;
+    return 1;
+}
+int qe_last_from_archive(void* e) { return ((Mock*)e)->arch; }
+void qe_archive_info(void* e, double* out) {  // {ram n, ram bytes, disk n, disk bytes, pinned bytes, pinned used}
+    (void)e;
+    const int ram = qe_num_archives(NULL), disk = qe_num_disk_archives(NULL);
+    out[0] = (double)ram;
+    out[1] = (double)(ram * 1048576);
+    out[2] = (double)disk;
+    out[3] = (double)(disk * 1048576);
+    out[4] = 0.0;
+    out[5] = 0.0;
+}
+void qe_pool_counters(void* e, long long* out) {  // {grow, move, evict, pause, resume, paused now}: the mock pauses nothing
+    (void)e;
+    for (int i = 0; i < 6; i++) out[i] = 0;
+}
+void qe_restore_stats(void* e, long long* hits, long long* tokens) {
+    (void)e;
+    *hits = rs_hits;
+    *tokens = rs_tokens;
+}
+void qe_restore_stats_by_source(void* e, long long* own_hits, long long* own_tokens, long long* sib_hits, long long* sib_tokens) {
+    (void)e;
+    *own_hits = rs_own_hits;
+    *own_tokens = rs_own_tokens;
+    *sib_hits = 0;
+    *sib_tokens = 0;
+}
+void qe_restore_stats_by_source_tier(void* e, long long* own_ram_hits, long long* own_ram_tokens, long long* own_disk_hits,
+                                      long long* own_disk_tokens, long long* sib_ram_hits, long long* sib_ram_tokens,
+                                      long long* sib_disk_hits, long long* sib_disk_tokens) {
+    (void)e;
+    *own_ram_hits = rs_or_h;
+    *own_ram_tokens = rs_or_t;
+    *own_disk_hits = rs_od_h;
+    *own_disk_tokens = rs_od_t;
+    *sib_ram_hits = 0;
+    *sib_ram_tokens = 0;
+    *sib_disk_hits = 0;
+    *sib_disk_tokens = 0;
+}
