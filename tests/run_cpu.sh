@@ -6,8 +6,9 @@ cd "$ROOT"
 # python interpreter for the tests: the uv-managed .venv at the repo root (created below, gitignored), so the
 # devcontainer (deps only in the venv) and this host run the same code; without uv: system python3
 if command -v uv >/dev/null 2>&1; then
-    uv sync --locked --group runtime --group dev
-    py() { uv run --locked --group runtime --group dev python "$@"; }
+    # --frozen, not --locked: uv refuses --locked when UV_FROZEN is set in the environment (e.g. the lanes)
+    uv sync --frozen --group runtime --group dev
+    py() { uv run --frozen --group runtime --group dev python "$@"; }
 else
     py() { python3 "$@"; }
 fi
