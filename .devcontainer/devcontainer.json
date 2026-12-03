@@ -1,0 +1,9 @@
+{
+  "name": "QEngine development",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "dev",
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose",
+  "overrideCommand": false,
+  "postCreateCommand": "apt-get update && apt-get install -y --no-install-recommends build-essential git && python -m pip install --no-cache-dir uv==0.9.12 && rm -rf /var/lib/apt/lists/* && uv sync --locked --group runtime --group dev && touch .venv/.qengine-ready"
+}

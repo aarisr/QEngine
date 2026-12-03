@@ -259,7 +259,7 @@ def run(tier0):
     r = c.post("/v1/chat/completions", json={"model": name, "messages": [{"role": "user", "content": "go"}]}).json()
     assert r["choices"][0]["message"]["content"] == "The reply goes on" and r["choices"][0]["finish_reason"] == "stop", r
     d = open(os.environ["QE_DIAG_LOG"]).read()
-    assert "IM_START_STOP" in d and "head 'ok\\n</think>\\n\\nThe reply goes on'" in d, d[-400:]
+    assert "IM_START_STOP" in d and "tail '</think>\\n\\nThe reply goes on'" in d, d[-400:]
     print("  issue #7: quoted markers plain in the prompt, plain-text markers streamed as text, <|im_start|> stop logged")
     # 11. a request field that would fail on the scheduler thread: 400 at the door, nothing started
     n_p = len(prompts())
@@ -514,7 +514,8 @@ def check_logprobs():
     subprocess.check_call(["gcc", "-O2", "-shared", "-fPIC", "-DMOCK_GRAMMAR", "-o", so, os.path.join(HERE, "mock_engine.c")])
     log = os.path.join(TMP, "log_lp.txt")
     script = os.path.join(TMP, "script_lp.txt")
-    args = app.parse_args(["--model", FLASH, "--engine-lib", so, "--metrics-port", "0",
+    model = os.environ.get("QE_MOCK_LOGPROBS_MODEL", FLASH)
+    args = app.parse_args(["--model", model, "--engine-lib", so, "--metrics-port", "0",
                            "--stats-file", os.path.join(TMP, "stats_lp.json")])
     tok, _, _ = args.profile.tokenizer()
     enc = lambda x: tok.encode(x, add_special_tokens=False).ids  # noqa: E731

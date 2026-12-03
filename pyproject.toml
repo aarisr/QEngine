@@ -1,0 +1,48 @@
+[project]
+name = "qengine"
+version = "0.0.0"
+description = "QEngine development environment"
+requires-python = ">=3.12,<3.13"
+
+[dependency-groups]
+runtime = [
+    "fastapi==0.136.3",
+    "uvicorn==0.49.0",
+    "Jinja2==3.1.6",
+    "tokenizers==0.22.2",
+    "numpy==2.3.5",
+    "llguidance==1.9.1",
+    "nvidia-ml-py==13.610.43",
+    "rich==15.0.0",
+]
+vision = [
+    "torch==2.12.0",
+    "torchvision==0.27.0",
+    "pillow==10.4.0",
+    "safetensors==0.7.0",
+]
+dev = [
+    "transformers==4.57.6",
+    "jsonschema==4.26.0",
+    "requests==2.34.2",
+    "psutil==7.2.2",
+    "matplotlib==3.10.9",
+    "httpx2>=2,<3",
+    "pytest>=8.3,<9",
+    "ruff>=0.14,<0.15",
+]
+
+[tool.uv]
+package = false
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
+[tool.ruff]
+include = ["tests/test_dependency_pins.py", "tests/model_fixture.py", "tests/e2e/*.py"]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
