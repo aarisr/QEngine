@@ -281,17 +281,17 @@ def check_model(model):
     assert turn_ids(g3)[:k3] == p1 + out2[:-1], "L2: generated ids of the turn not reused"
     plain3 = turn_ids(make_gen(model))  # no generated-turn cache: the plain tokenization (the fallback)
     assert plain3[:k3] != p1 + out2[:-1]
-    keep = app.GEN_TURNS_TOKENS
+    keep = app.genloop.GEN_TURNS_TOKENS
     try:  # the bound is by tokens: a small bound evicts the turn, the history then tokenizes as plain text
-        app.GEN_TURNS_TOKENS = 64
+        app.genloop.GEN_TURNS_TOKENS = 64
         g4 = make_gen(model)
         g4.remember_turn(p1, out2[:-1])
         for i in range(8):
             g4.remember_turn(p1, pl0(f"filler {i}"))
-        assert sum(len(x) for x in g4.gen_turns.values()) == g4.gen_turn_tokens <= app.GEN_TURNS_TOKENS
+        assert sum(len(x) for x in g4.gen_turns.values()) == g4.gen_turn_tokens <= app.genloop.GEN_TURNS_TOKENS
         assert turn_ids(g4) == plain3
     finally:
-        app.GEN_TURNS_TOKENS = keep
+        app.genloop.GEN_TURNS_TOKENS = keep
     n += 1
     # 4. output: only the real tag tokens switch the parser; plain-text tags stream as text
     det = app.Detok(g.tok, g.marks.out)

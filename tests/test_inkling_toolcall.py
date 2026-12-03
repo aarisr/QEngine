@@ -33,7 +33,7 @@ check("good body parses", inkling.parse_calls(good) == [{"name": "bash", "argume
 # through app.tool_calls_or_text with the inkling tool format
 sys.argv = ["app"]
 import app  # noqa: E402
-app.TOOL_FORMAT = "inkling"
+app.parsers.TOOL_FORMAT = "inkling"
 p = types.SimpleNamespace(tool_text=bad)
 calls, text = app.tool_calls_or_text(p, None, None, False)
 check("app: broken call -> text without control tokens", calls == [] and "<|" not in text and "install.sh" in text, repr(text))
