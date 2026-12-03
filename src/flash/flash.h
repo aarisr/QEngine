@@ -1123,6 +1123,13 @@ private:
     std::map<long long, cudaGraphExec_t> pmgraphs_;
     std::map<std::vector<int>, long long> pm_ids_;   // layout -> graph key
     int* cposh_ = nullptr;  // pinned staging
+    int cpos_chunks_ = 0;  // chunks allocated in cposd_ / cposh_
+    // debug probes: the staged position behind a device [pos, commit] pair; -1 when it does not point into cposd_
+    int staged_pos(const int* d) const {
+        const auto a = reinterpret_cast<uintptr_t>(d), b = reinterpret_cast<uintptr_t>(cposd_);
+        if (a < b || a >= b + (size_t)2 * cpos_chunks_ * sizeof(int)) return -1;
+        return cposh_[(a - b) / sizeof(int)];
+    }
     std::map<long long, cudaGraphExec_t> pbgraphs_;
     void use(const Bufs& b);
     Bufs dec_, pfb_;
