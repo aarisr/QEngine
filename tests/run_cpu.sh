@@ -3,6 +3,18 @@ set -euo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
+# fail fast when the interpreter lacks the python dependencies: a bare ModuleNotFoundError mid-run is otherwise
+python3 - <<'PY' || exit 2
+import importlib.util, sys
+need = ("jinja2", "fastapi", "uvicorn", "numpy", "tokenizers", "pytest")
+missing = [m for m in need if importlib.util.find_spec(m) is None]
+if missing:
+    for m in missing:
+        print(f"missing python dependency: {m}", file=sys.stderr)
+    print("install the requirements (requirements.txt, e.g. a venv with them) and put that python first in PATH", file=sys.stderr)
+    sys.exit(1)
+print("python dependencies: ok")
+PY
 
 python3 tests/test_assets.py
 python3 tests/test_loop_guard.py
