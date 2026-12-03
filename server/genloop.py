@@ -472,8 +472,8 @@ class Generator:
         par_info = getattr(self.engine, "par_info", None)
         host_mem = getattr(self.engine, "host_mem", None)  # the host-RAM plan of the boot (src/host_budget.h)
         graph_info = getattr(self.engine, "graph_info", None)  # cached CUDA graphs per card (FLASH_GRAPH_MB)
-        def wrapped():
-            base = snap()
+        def wrapped(sample=True):
+            base = snap(sample)
             extra = dict(agents=self.agents.stats(), sched=dict(self.sched), loop_guard=self.guard_stats(),
                          parallel=par_info() if par_info else {"mode": "tp"},
                          host_memory=host_mem() if host_mem else {},
