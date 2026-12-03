@@ -60,11 +60,11 @@ build_run() {
 }
 
 for name in \
-    comm_rule_unit drv_gate_unit xchg_seq_unit sample_rng_unit archive_order_unit pool_order_unit \
+    comm_rule_unit drv_gate_unit xchg_seq_unit sample_rng_unit archive_order_unit pool_order_unit pool_budget_unit \
     kv_disk_unit disk_eager_unit shared_prefix_unit df_adapt_unit mtp_share_unit \
     host_pressure_unit slot_state_window_unit live_prefix_unit live_prefix_layout_unit \
     live_prefix_driver_unit gemm_tune_key_unit idle_poll_unit archive_map_unit \
-    archive_store_policy_unit archive_tiers_unit restore_counters_unit kv_arith_unit q8_layout_unit env_unit graph_oom_unit \
+    archive_store_policy_unit archive_tiers_unit archive_tier_budget_unit restore_counters_unit kv_arith_unit q8_layout_unit env_unit graph_oom_unit \
     guard_rule_unit host_budget_unit kv_evict_unit archive_tiers_properties df_adapt_properties; do
     build_run "$name"
 done

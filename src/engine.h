@@ -4,6 +4,7 @@
 #include "df_adapt.h"
 #include "mtp_share.h"
 #include "restore_counters.h"
+#include "pool_budget.h"
 #include "gpu_others.h"
 #include <mutex>
 #include "host_mem.h"
@@ -282,7 +283,7 @@ public:
     bool trim(int slot, int pos);
     void set_limit(int slot, int tokens) {
         Seq& q = seqs_.at(slot);
-        q.end = tokens >= 0 ? q.pos + tokens : 0;
+        q.end = qe_pool_budget::limit_end(q.pos, tokens);
         if (q.rlim == 0) q.rlim = q.end > 0 ? q.end : -1;
     }
     // [q27-park-c] Park a decoding sequence beyond the seats: its KV rows and recurrent state go to a held host archive (the
@@ -350,7 +351,7 @@ private:
     // kv-pos-split: pool tokens every region takes beyond its rows (Worker::region_slack, max over
     // the cards; 0 without a split): a region of r rows occupies r + slack_ pool tokens
     size_t slack_ = 0;
-    size_t units(size_t rows) const { return rows ? rows + slack_ : 0; }
+    size_t units(size_t rows) const { return qe_pool_budget::units(rows, slack_); }
     KvSplit kvs_;
     bool kvs_auto_ = false;  // shares chosen in plan_slots from the free memory after the weights
     long long n_grow_ = 0, n_move_ = 0, n_evict_ = 0, n_pause_ = 0, n_unpause_ = 0, n_release_ = 0;
@@ -487,7 +488,7 @@ private:
     long long lsa_sk_ = -1;       // ... and their steering key
     bool share_prefix_ = true;  // QE_SHARE_PREFIX (0: prefixes are copied into every slot as before)
     int rows_of(const Seq& q) const { return q.max_t > 0 ? q.max_t - q.split : 0; }
-    size_t units_of(const Seq& q) const { return units(rows_of(q)); }
+    size_t units_of(const Seq& q) const { return qe_pool_budget::prefill_units(q.max_t, q.split, slack_); }
     void used_intervals(std::vector<std::pair<size_t, size_t>>& out) const;
     int find_prefix(const int* ids, int n, long long sk) const;
     int materialize_prefix(const KvArchive& a, const std::vector<int>& protect);
@@ -936,9 +937,7 @@ private:
     int buf_kd_[2] = {0, 0}, bkd_[2] = {0, 0};  // drafts made by the step in each buffer
     long long epoch_ = 0;                  // launches (steps, prefill chunks): trim's validity  // fewer drafts than available (set_limit): no statistics
     // drafts a step of slot q starting at position `base` may verify under its limit (set_limit)
-    static int clamp_kv(const Seq& q, int kv, int base) {
-        return q.end > 0 ? std::max(0, std::min(kv, q.end - base - 1)) : kv;
-    }
+    static int clamp_kv(const Seq& q, int kv, int base) { return qe_pool_budget::clamp_kv(q.end, kv, base); }
     // Steps are queued one ahead (graph launches cost ~0.8 ms of host time each), so the GPU
     // never waits for the host; emit buffers / events alternate between the two steps.
     void launch_step(int buf, int base, int lk = 0);  // base: the slot's position when the step runs; lk: lookup drafts
