@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from datetime import datetime
 
 import jinja2
@@ -774,3 +775,5 @@ def anthropic_tools(tools):
                                                "parameters": t.get("input_schema", {})}}
             for t in tools or [] if "name" in t]
 
+
+_pc = time.perf_counter  # moved from app.py (split step 2): the perf-counter the scheduler times with
