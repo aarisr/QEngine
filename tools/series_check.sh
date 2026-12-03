@@ -8,7 +8,8 @@
 #            (AL0-PATCHES.md, which BASE does not have); the ledger is dropped from that tree.
 #   alone    do the translation units it touches (directly or through an include) compile on BASE + commit?
 #   series   do all translation units compile at that commit of the series?
-# Compile only: g++ -fsyntax-only for .cpp, nvcc -c for .cu. Nothing is linked or run.
+#   py       does python3 -m py_compile pass for every .py (server/, tests/) at that commit?
+# Compile only: g++ -fsyntax-only for .cpp, nvcc -c for .cu, py_compile (syntax only) for .py. Nothing is linked or run.
 # A unit that already fails on BASE is reported as a harness problem and not counted against a patch.
 #
 # --self-test runs the negative controls instead: deliberately broken copies of TIP and a conflicting commit
@@ -156,6 +157,8 @@ run_container() {
 
 failed() { awk -F'\t' -v t="$1" '$1=="R" && $2==t && $4!="0" {print $3}' "$WORK/results.tsv" | sort; }
 nunits() { awk -F'\t' -v t="$1" '$1=="R" && $2==t' "$WORK/results.tsv" | wc -l; }
+# pyfailed TREE: relative paths of the .py files that failed py_compile (from that tree's P row), space-joined; empty if none
+pyfailed() { awk -F'\t' -v t="$1" '$1=="P" && $2==t && $3!="ok" {print $3}' "$WORK/results.tsv"; }
 # touched TREE FILE...: units of TREE whose include closure (or own path) contains one of the files
 touched() {
     local t=$1; shift
@@ -168,6 +171,22 @@ touched() {
         }' "$WORK/results.tsv" | sort -u
 }
 short() { sed 's|^src/||; s|:-$||' | tr '\n' ' ' | sed 's/ $//'; }
+
+# py_gate: host-side python gate - python3 -m py_compile for every .py in every exported tree (except the base);
+# appends one P row per tree to results.tsv: P, tree, failing relative paths space-joined (or ok), 0|1
+py_gate() {
+    local tree f fails errs
+    while read -r tree; do
+        [ "$tree" = "$BASETREE" ] && continue
+        fails=''
+        while IFS= read -r f; do
+            PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile "$WORK/trees/$tree/$f" >/dev/null 2>&1 || fails="$fails$f "
+        done < <(cd "$WORK/trees/$tree" && find . -name '*.py' ! -path '*/__pycache__/*' | sed 's|^\./||' | sort)
+        if [ -n "$fails" ]; then errs=1 fails=${fails% }; else fails=ok errs=0; fi
+        printf 'P\t%s\t%s\t%s\n' "$tree" "$fails" "$errs" >>"$WORK/results.tsv"
+        find "$WORK/trees/$tree" -name __pycache__ -type d -exec rm -rf {} +
+    done <"$WORK/trees.list"
+}
 
 # ---------------------------------------------------------------- negative controls
 if [ $self_test = 1 ]; then
@@ -228,14 +247,15 @@ for c in "${COMMITS[@]}"; do
     fi
 done
 run_container
+py_gate
 
 base_failed=$(failed "$BASETREE")
 echo "base $(git rev-parse --short "$BASE"): $(nunits "$BASETREE") units, failing: $(short <<<"${base_failed:-none}")"
 new_vs_base() { comm -23 <(failed "$1") <(printf '%s\n' "$base_failed" | sed '/^$/d'); }
 
 echo
-echo "| commit | patch | applies alone | builds alone | cumulative build | subject |"
-echo "|---|---|---|---|---|---|"
+echo "| commit | patch | applies alone | builds alone | cumulative build | py | subject |"
+echo "|---|---|---|---|---|---|---|"
 prev=$BASETREE prev_failed=''
 for c in "${COMMITS[@]}"; do
     # patch number as the commit message states it; "-" if it states none
@@ -264,10 +284,12 @@ for c in "${COMMITS[@]}"; do
         [ -n "$newly" ] || cum="$cum (inherited)"
     fi
     prev=$s prev_failed=$now
+    pbad=$(pyfailed "$s")
+    [ -n "$pbad" ] && pyc="FAIL: $pbad" || pyc=ok
 
     applies=${A_APPLIES[$c]}
     [ "$applies" != no ] || applies="no: ${A_CONFL[$c]% }"
-    echo "| $(git rev-parse --short "$c") | ${patch:--} | $applies | $alone | $cum | $(git log -1 --format=%s "$c") |"
+    echo "| $(git rev-parse --short "$c") | ${patch:--} | $applies | $alone | $cum | $pyc | $(git log -1 --format=%s "$c") |"
 done
 
 echo
