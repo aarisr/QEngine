@@ -59,7 +59,7 @@ def main():
     T.FakeCLib = D.SlowCLib
     app, gen, _, f = T.make(["--max-ctx", "131072", "--prefill-chunk", "10240", "--max-active", "2"])
     T.TOK = gen.tok
-    app.SSE_KEEPALIVE_S = 0.1
+    app.handlers.SSE_KEEPALIVE_S = 0.1
     import uvicorn
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -90,9 +90,9 @@ def main():
                   all(json.loads(b.split("data: ", 1)[1]) == {"type": "ping"} for b in raw.split("\n\n") if b.startswith(ka)))
             check(f"{api}: message_stop last", raw.rstrip().endswith('{"type": "message_stop"}'))
         # the same prompt with keep-alives off: the same reply text, no keep-alive
-        app.SSE_KEEPALIVE_S = 0.0
+        app.handlers.SSE_KEEPALIVE_S = 0.0
         st2, raw2 = raw_request(port, api, True, f"{api} off. " + long_text)   # (own text: a full prefill, nothing cached)
-        app.SSE_KEEPALIVE_S = 0.1
+        app.handlers.SSE_KEEPALIVE_S = 0.1
         check(f"{api}: off (0): none sent through a full prefill", st2 == 200 and ka not in raw2)
         check(f"{api}: same reply text with and without", stream_text(api, raw) == stream_text(api, raw2) != "",
               (stream_text(api, raw)[:40], stream_text(api, raw2)[:40]))
@@ -108,7 +108,7 @@ def main():
     tools = [{"type": "function", "function": {"name": "get_weather", "description": "Current weather for a city",
                                                "parameters": {"type": "object", "properties": {"city": {"type": "string"}},
                                                               "required": ["city"]}}}]
-    app.SSE_KEEPALIVE_S = 0.03
+    app.handlers.SSE_KEEPALIVE_S = 0.03
     D.SlowCLib.PASS_S = 0.01
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
     c.request("POST", "/v1/chat/completions", json.dumps({
