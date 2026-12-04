@@ -91,17 +91,7 @@ __global__ void __launch_bounds__(kPrepThreads) mtp_prep_kernel(
     }
 }
 
-__global__ void accept_kernel(SpecState s, int k) {
-    const int n = *s.pos;
-    int a = 0;
-    while (a < k && s.tokens[a + 1] == s.out[a] && s.out[a] != s.eos0 && s.out[a] != s.eos1) a++;
-    s.emit[0] = a + 1;
-    for (int j = 0; j <= a; j++) s.emit[1 + j] = s.out[j];
-    for (int j = 0; j <= k; j++) s.mtp_tok[j] = s.out[j];
-    *s.acc = a;
-    *s.mtp_pos = n;
-    *s.hrow = 0;
-}
+__global__ void accept_kernel(SpecState s, int k) { qe_spec::accept(s, k); }
 
 __global__ void select_kernel(SpecState s) {
     const int a = *s.acc;
@@ -177,26 +167,7 @@ void spec_accept(const SpecState& s, int k, cudaStream_t st) { accept_kernel<<<1
 // a (< 3) the leaf at position a (row 5 + a, the selector's runner-up) is accepted when it is the target's token out[a];
 // its row's output out[5 + a] then follows as the bonus (moved to out[a + 1]; sib_fix moves the row's buffers).
 // sib[1] = the hit leaf or -1. Not a tree step: as accept_kernel.
-__global__ void accept_tree_kernel(SpecState s, int k, int* sib) {
-    const int n = *s.pos;
-    int a = 0;
-    if (!sib[0]) {
-        while (a < k && s.tokens[a + 1] == s.out[a] && s.out[a] != s.eos0 && s.out[a] != s.eos1) a++;
-    } else {
-        while (a < 4 && s.tokens[a + 1] == s.out[a] && s.out[a] != s.eos0 && s.out[a] != s.eos1) a++;
-        if (a < 3 && s.tokens[5 + a] == s.out[a] && s.out[a] != s.eos0 && s.out[a] != s.eos1) {
-            sib[1] = a;
-            s.out[a + 1] = s.out[5 + a];
-            a++;
-        }
-    }
-    s.emit[0] = a + 1;
-    for (int j = 0; j <= a; j++) s.emit[1 + j] = s.out[j];
-    for (int j = 0; j <= k; j++) s.mtp_tok[j] = s.out[j];
-    *s.acc = a;
-    *s.mtp_pos = n;
-    *s.hrow = 0;
-}
+__global__ void accept_tree_kernel(SpecState s, int k, int* sib) { qe_spec::accept_tree(s, k, sib); }
 void spec_accept_tree(const SpecState& s, int k, int* sib, cudaStream_t st) { accept_tree_kernel<<<1, 1, 0, st>>>(s, k, sib); }
 void spec_select(const SpecState& s, cudaStream_t st) { select_kernel<<<1, 1, 0, st>>>(s); }
 void spec_select_batch(const SpecBatch& b, cudaStream_t st) { if (b.n) select_batch_kernel<<<1, 32, 0, st>>>(b); }
