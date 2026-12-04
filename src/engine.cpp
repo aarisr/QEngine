@@ -2,6 +2,7 @@
 #include <cuda_profiler_api.h>
 #include "env.h"
 #include "engine.h"
+#include "archive_header.h"
 #include "archive_map.h"
 #include "archive_store_policy.h"
 #include "archive_tier_budget.h"
@@ -3225,8 +3226,7 @@ void Engine::disk_enqueue(KvArchive& a, int tier) {
     put(h, (int64_t)a.sk);
     put(h, (int64_t)a.session);
     put(h, (int64_t)a.expires);
-    put(h, (uint32_t)fp.subs.size());
-    put(h, (uint32_t)fp.sizes.size());
+    qe_archive_header::append_subs(h, fp.subs, (uint32_t)fp.sizes.size());
     for (size_t sz : fp.sizes) put(h, (uint64_t)sz);
     // checksums (filled by the writer): per GPU section, the KV rows, then each delta-net state (a state is read alone)
     const uint32_t nh = (uint32_t)(fp.sizes.size() * (1 + fp.subs.size()));
@@ -3473,9 +3473,7 @@ int Engine::read_archive_file(const std::string& path, bool read_only, int tier,
         if (v4 && (fread(&a.sk, 8, 1, f) != 1 || fread(&sess, 8, 1, f) != 1 || fread(&expires, 8, 1, f) != 1)) break;
         a.session = (unsigned long long)sess, a.expires = expires;
         if (expires > 0 && expires <= now) break;  // TTL ran out while stopped: dropped (own files unlinked below)
-        if (fread(&ns, 4, 1, f) != 1 || ns > kMaxSubs) break;
-        a.subs.resize(ns);
-        if (ns && fread(a.subs.data(), 4, ns, f) != ns) break;
+        if (!qe_archive_header::read_subs(f, ns, a.subs, kMaxSubs)) break;
         if (fread(&ngs, 4, 1, f) != 1 || ngs != workers_.size()) break;
         bool sz_ok = true;
         for (uint32_t r = 0; r < ngs; r++) {
