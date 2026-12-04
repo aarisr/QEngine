@@ -44,7 +44,7 @@ failed=0
 while IFS= read -r source; do
   rel=${source#"$root/"}
   case $source in
-    *.cpp) compiler=g++; args=(-std=c++20 -march=znver3 -fsyntax-only -I/r/src -I/r/src/kernels -I/usr/local/cuda/include -I/gen -DQE_CUDA_ARCHS=\"86\" -DQE_GEMM_KERNEL_SET_HASH=\"buildcheck\" -DQE_GEMM_V1_LEGACY_KERNEL_SET_HASH=\"buildcheck\") ;;
+    *.cpp) compiler=g++; args=(-std=c++20 -march=znver3 -fsyntax-only -I/r/src -I/r/src/kernels -I/r/src/gptoss -I/usr/local/cuda/include -I/gen -DQE_CUDA_ARCHS=\"86\" -DQE_GEMM_KERNEL_SET_HASH=\"buildcheck\" -DQE_GEMM_V1_LEGACY_KERNEL_SET_HASH=\"buildcheck\") ;;
     *.cu) compiler=nvcc; args=(-std=c++20 -arch=sm_86 --use_fast_math -lineinfo --expt-relaxed-constexpr --extra-device-vectorization -Xptxas -warn-spills -I/r/src -I/r/src/kernels -I/r/src/flash -I/r/src/glm -I/gen -Xcompiler=-march=znver3 -DQE_CUDA_ARCHS=\"86\" -DQE_GEMM_KERNEL_SET_HASH=\"buildcheck\" -DQE_GEMM_V1_LEGACY_KERNEL_SET_HASH=\"buildcheck\" -c -o /tmp/buildcheck.o) ;;
   esac
   if [[ $rel == src/glm/glm_cpu_isa.cpp ]]; then
