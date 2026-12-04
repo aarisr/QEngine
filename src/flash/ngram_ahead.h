@@ -10,6 +10,8 @@
 //    either way. The ranks copy straight from the pinned buffer (Worker::prefill_batch's ple_pinned).
 // FLASH_PF_AHEAD=0: no prefetch (rows built at the batch boundary and staged per rank as before; the persistent pool
 // stays).
+// NgPool / rows_par / RowsKey (the host-only pieces, CPU-tested) live in dflash_host.h; this file keeps the
+// CUDA-touching RowsAhead and includes them back in.
 #pragma once
 #include <cuda_runtime.h>
 #include <algorithm>
@@ -22,105 +24,9 @@
 #include <thread>
 #include <vector>
 
+#include "dflash_host.h"
+
 namespace flash_ng {
-
-// persistent workers: run(nt, part) calls part(0..nt-1), part(0) on the caller, and returns when all are done.
-// Callers are serialized (one batch of parts at a time).
-class NgPool {
-public:
-    static NgPool& get() {  // (never destroyed: a helper still building at process exit finds it alive)
-        static NgPool* p = new NgPool;
-        return *p;
-    }
-    void run(int nt, const std::function<void(int)>& part) {
-        if (nt <= 1) { part(0); return; }
-        std::lock_guard<std::mutex> call(call_mu_);
-        {
-            std::unique_lock<std::mutex> l(mu_);
-            while ((int)th_.size() < nt - 1) {
-                const int id = (int)th_.size();
-                th_.emplace_back([this, id] { loop(id + 1); });
-            }
-            fn_ = &part;
-            nt_ = nt;
-            left_ = nt - 1;
-            gen_++;
-        }
-        cv_.notify_all();
-        part(0);
-        std::unique_lock<std::mutex> l(mu_);
-        done_cv_.wait(l, [&] { return left_ == 0; });
-        fn_ = nullptr;
-    }
-    ~NgPool() {
-        {
-            std::lock_guard<std::mutex> l(mu_);
-            stop_ = true;
-        }
-        cv_.notify_all();
-        for (auto& t : th_) t.join();
-    }
-
-private:
-    void loop(int k) {
-        unsigned long long seen = 0;
-        for (;;) {
-            const std::function<void(int)>* f = nullptr;
-            {
-                std::unique_lock<std::mutex> l(mu_);
-                cv_.wait(l, [&] { return stop_ || gen_ != seen; });
-                if (gen_ != seen) {  // (a pending part runs before stop_ is honoured: run() waits for it)
-                    seen = gen_;
-                    if (k < nt_) f = fn_;
-                }
-                if (!f) {
-                    if (stop_) return;
-                    continue;
-                }
-            }
-            (*f)(k);
-            std::lock_guard<std::mutex> l(mu_);
-            if (--left_ == 0) done_cv_.notify_all();
-        }
-    }
-    std::mutex call_mu_, mu_;
-    std::condition_variable cv_, done_cv_;
-    std::vector<std::thread> th_;
-    const std::function<void(int)>* fn_ = nullptr;
-    int nt_ = 0, left_ = 0;
-    unsigned long long gen_ = 0;
-    bool stop_ = false;
-};
-
-// rows t0 .. t0 + m - 1 of h, `row(h, t, out)` per row, over the persistent pool (8 parts from 256 rows, as before).
-// cancel (optional): checked every 64 rows; a cancelled build leaves the rows incomplete (the caller drops them).
-template <class RowFn>
-inline void rows_par(const std::vector<int>& h, int t0, int m, unsigned short* out, size_t row_elems, RowFn row,
-                     const std::atomic<bool>* cancel = nullptr) {
-    const int nt = m >= 256 ? 8 : 1;
-    auto part = [&](int k) {
-        const int j1 = (int)((long)m * (k + 1) / nt);
-        for (int j = (int)((long)m * k / nt); j < j1; j++) {
-            if (cancel && (j & 63) == 0 && cancel->load(std::memory_order_relaxed)) return;
-            row(h, t0 + j, out + (size_t)j * row_elems);
-        }
-    };
-    if (nt == 1) { part(0); return; }
-    NgPool::get().run(nt, part);
-}
-
-// The token window a batch's rows depend on: positions [s0, t0 + m) of the history (ngram_row reads h[t], h[t - 1],
-// h[t - 2]; s0 = max(0, t0 - 2)).
-struct RowsKey {
-    int t0 = -1, m = 0, s0 = 0;
-    std::vector<int> win;  // h[s0 .. t0 + m)
-    bool same(int t0_, int m_, const std::vector<int>& h) const {
-        if (t0_ != t0 || m_ != m || (int)h.size() < t0 + m) return false;
-        const int s = std::max(0, t0 - 2);
-        if (s != s0 || (int)win.size() != t0 + m - s0) return false;
-        return std::equal(win.begin(), win.end(), h.begin() + s0);
-    }
-};
 
 class RowsAhead {
 public:

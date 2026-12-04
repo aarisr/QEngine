@@ -70,6 +70,7 @@ for name in \
     ink_spec_unit glm_spec_unit gptoss_sample_unit archive_header_unit; do
     build_run "$name"
 done
+build_run dflash_host_unit /r/src/safetensors.cpp
 build_run load_drop_unit /r/src/safetensors.cpp
 g++ -O1 -std=c++20 -pthread -I/r/src /r/tests/page_out_unit.cpp /r/src/safetensors.cpp -o /tmp/qe-cpu/page_out_unit
 echo "RUN page_out_unit"

@@ -1,18 +1,12 @@
 #pragma once
 #include "../common.h"
+#include "../dflash_dims.h"
 
 // DFlash2 block drafter of the 27B: 5 Qwen3-style layers (hidden 5120, 32 q / 8 kv heads x 128,
 // MLP 17408), block of 8 rows (anchor + 7 mask rows, non-causal), its own context of keys / values projected from
 // residual taps of 5 target layers, sliding window 2048, two-tap grouped dynamic convolutions (group 16) around
 // attention and MLP, top-16 candidates per row re-ranked by a rank-256 predecessor / successor codebook selector.
 // Our kernels for its small parts; the weight passes use the INT4 / bf16 GEMVs (gemv.cuh).
-constexpr int kDflHid = 5120, kDflNq = 32, kDflNkv = 8, kDflHd = 128, kDflLayers = 5, kDflTaps = 5;
-constexpr int kDflBlock = 8, kDflDrafts = kDflBlock - 1, kDflWin = 2048, kDflTopK = 16, kDflRank = 256;
-constexpr int kDflGs = 16, kDflG = kDflHid / kDflGs;  // conv groups
-constexpr int kDflKp = 4 * kDflG;                    // kernel projection rows: [conv 2][tap 2][group]
-constexpr int kDflRing = kDflWin + 64;               // context ring rows (> window + the rows of a step)
-constexpr int kDflSplits = 32;                       // context splits of the drafter attention
-constexpr int kDflMask = 248070;
 
 // one context ring (per sequence slot that runs block steps): K / V of every drafter layer for position p at row
 // p % kDflRing and the position each row holds (-1: none)

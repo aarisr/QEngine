@@ -2,6 +2,7 @@
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include "dflash_dims.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -81,7 +82,5 @@ constexpr int kImgToken = 1 << 30;
 // rows of a batched decode step (several sequences): the INT4 GEMV handles up to 32 tokens itself, 33..64 go
 // to the wide kernel (gemv_w4hx); the step policy caps the rows at QE_BATCH_MAXROWS (engine.cpp)
 constexpr int kMaxBatchRows = 64;
-// Prompt tokens per prefill forward pass (GEMM + flash-attention path).
-constexpr int kChunk = 2048;
 // Prompt chunks of at least this many tokens overlap their all-reduces with compute.
 constexpr int kOverlapMin = 128;
