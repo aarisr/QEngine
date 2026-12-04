@@ -392,13 +392,7 @@ struct A_mkz {
     const float* stop;   // [tau, kmin]: skip this step once the block length is decided (prob[j + 1] = 0)
     float* prob;
 };
-// the confidence stop decided the block before draft j + 1: running product of prob[1..j] < tau and j + 1 > kmin - 1
-__device__ __forceinline__ bool mk_skip(const float* stop, const float* prob, int j) {
-    if (!stop || j + 1 <= (int)stop[1] - 1) return false;
-    float p = 1.f;
-    for (int i = 1; i <= j; i++) p *= prob[i];
-    return p < stop[0];
-}
+// mk_skip (the drafter's confidence stop) moved to ink_spec.h (host-tested)
 __device__ __forceinline__ void b_mkz(const A_mkz& A);
 __global__ void __launch_bounds__(256) k_mkz(const __grid_constant__ A_mkz A) { b_mkz(A); }
 // [ink-b-draft] Markov step of segment blockIdx.z (per-segment state at fixed strides)

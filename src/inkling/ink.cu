@@ -9,6 +9,7 @@
 //   full layers); post-attention / post-MoE short convs; relative position bias from 16-dim per-head states; per-token
 //   sink logit; sigmoid output gate; MoE 128 experts top-8 sigmoid router, softcapped SwiGLU.
 #include "ink.h"
+#include "ink_spec.h"   // the spec-decode decisions (pure, tests/ink_spec_unit.cpp)
 
 #include <cublas_v2.h>
 #include <cuda_bf16.h>
@@ -10243,19 +10244,7 @@ int Engine::spec_step_raw(int anchor, int k, int* out, float* probs) {
         out[0] = tok_or_host(q.step(anchor));
         return 1;
     }
-    {   // review L5: never more rows than the context has left (plain step() still works there)
-        const int room = q.slim[q.cur] - q.pos;
-        if (k < 0) k = -std::min(-k, std::max(room, 1));
-        else k = std::min(k, std::max(room, 1));
-        if (k == -1) k = 1;   // review L6: one row = a plain step, no drafter block
-    }
-    {   // [ink-attn-tb-r4] the rows of one verify step on one side of the attention-form threshold
-        for (int t0 : {q.tb_min - 1, q.tbl_min - 1}) {
-            const int ak = k < 0 ? -k : k;
-            if (t0 > 0 && q.pos < t0 && q.pos + ak > t0) k = k < 0 ? -std::max(t0 - q.pos, 1) : std::max(t0 - q.pos, 1);
-            if (k == -1) k = 1;
-        }
-    }
+    k = spec_clamp_k(k, q.slim[q.cur] - q.pos, q.pos, q.tb_min, q.tbl_min);   // review L5 / [ink-attn-tb-r4]
     if (k == 1 || k == 0) {
         out[0] = tok_or_host(q.step(anchor));
         return 1;
@@ -10291,31 +10280,13 @@ int Engine::spec_step_raw(int anchor, int k, int* out, float* probs) {
             q.st_dms += dms;
             q.st_dn++;
             for (int j = 1; j < DB; j++) toks[j] = q.hdr[j];
-            int m = 0;
-            float pr = 1.f;
-            while (m < kmax - 1) {
-                pr *= q.hdp[m + 1];
-                if (pr < q.tau) break;
-                m++;
-            }
-            k = std::max(std::min(q.kmin, kmax), 1 + m);
-            if (q.tau1 > 0.f && q.hdp[1] < q.tau1) k = 1;   // [ink-tau1] first draft unlikely: a one-row verify
-            if (q.pol && q.pos >= q.pol_min && q.e_tp > 0 && q.e_tv[k] > 0) {   // [ink-dpol] k cap: expected tokens / verify ms vs plain
-                double E[VR + 1], c = 1.0;
-                E[1] = 1.0;
-                for (int j = 2; j <= k; j++) E[j] = E[j - 1] + (c *= q.hdp[j - 1]);
-                if (E[k] / q.e_tv[k] < Impl::POL_M / q.e_tp) {
-                    int kb = 1;
-                    double best = Impl::POL_M / q.e_tp;   // k = 1 -> a one-row verify
-                    for (int j = 2; j < k; j++)
-                        if (q.e_tv[j] > 0 && E[j] / q.e_tv[j] > best) best = E[j] / q.e_tv[kb = j];
-                    if (kb != k) q.st_kcap++;
-                    k = kb;
-                    if (k == 1) {   // review r4b M1: the cap compared with the plain rate, so take a plain step
-                        out[0] = tok_or_host(q.step(anchor));
-                        return 1;
-                    }
-                }
+            bool kcap, plain;
+            k = spec_pick_k(q.hdp, kmax, q.kmin, q.tau, q.tau1, q.pol, q.pos, q.pol_min, q.e_tp, q.e_tv, Impl::POL_M,
+                             &kcap, &plain);
+            if (kcap) q.st_kcap++;
+            if (plain) {   // review r4b M1: the cap compared with the plain rate, so take a plain step
+                out[0] = tok_or_host(q.step(anchor));
+                return 1;
             }
             if (probs)
                 for (int j = 1; j < DB; j++) probs[j - 1] = q.hdp[j];
