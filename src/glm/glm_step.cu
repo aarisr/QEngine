@@ -20,6 +20,7 @@
 #include "glm.h"
 #include "glm_cpu.h"
 #include "glm_kernels.cuh"
+#include "glm_spec.h"
 
 namespace glm {
 
@@ -1112,8 +1113,7 @@ void Engine::spec_step2(int* outa, int* na, int* outb, int* nb) {
     st_ver_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - tv).count();
     for (int s = 0; s < 2; s++) {
         bind_seq(s);
-        int a = 1;
-        while (a < m[s] && o[s][a - 1] == rows[s][a]) a++;
+        int a = qe_glsp::accept_greedy(o[s], rows[s], m[s]);
         commit(a);
         st_steps++;
         st_rows += m[s];
@@ -1435,16 +1435,10 @@ static int mtp_pass(Engine* E, int m, const int* toks, int pos0, int src, int sr
     });
     E->bg_due = false;
     if (bg) E->bg_n = 0;
-    int best = 0;
     const int i = E->mtp_last1 ? 0 : m - 1;  // round 17: the last row's results sit in row 0 under GLM_MTP_LAST1
-    for (int r = 1; r < E->ngpu; r++)
-        if (((float*)E->h_mam)[(r * MR + i) * 2] > ((float*)E->h_mam)[(best * MR + i) * 2]) best = r;
-    if (conf) {  // MTP softmax probability of the drafted token
-        const double M = ((float*)E->h_mam)[(best * MR + i) * 2];
-        double Z = 0;
-        for (int r = 0; r < E->ngpu; r++) Z += E->h_mse[r * MR + i] * std::exp(((float*)E->h_mam)[(r * MR + i) * 2] - M);
-        *conf = (float)(1.0 / std::max(Z, 1.0));
-    }
+    const int best = qe_glsp::best_card((const float*)E->h_mam + 2 * i, 2 * MR, E->ngpu);
+    if (conf)  // MTP softmax probability of the drafted token
+        *conf = qe_glsp::pick_conf((const float*)E->h_mam + 2 * i, 2 * MR, E->h_mse + i, MR, best, E->ngpu);
     const Worker& wb = *E->W[best];
     const int ix = E->h_mam[(best * MR + i) * 2 + 1];
     return wb.lm_d.N ? wb.h_dmap[ix] : ix + wb.p.v0;
@@ -1482,12 +1476,8 @@ static void chain_run(Engine* E, int a, const int* toks, int pos0, int src) {
         int kc = 0;
         for (int j = 0; j < k && (j == 0 || kc == j); j++) {
             const float* g = (const float*)(r + (size_t)ng * 64 + j * 3 * ng);
-            int best = 0;
-            for (int x = 1; x < ng; x++) if (g[x * 3] > g[best * 3]) best = x;
-            const double M = g[best * 3];
-            double Z = 0;
-            for (int x = 0; x < ng; x++) Z += g[x * 3 + 2] * std::exp(g[x * 3] - M);
-            const float c = (float)(1.0 / std::max(Z, 1.0));
+            const int best = qe_glsp::best_card(g, 3, ng);
+            const float c = qe_glsp::pick_conf(g, 3, g + 2, 3, best, ng);
             if (j == 0) { q = c; kc = E->conf_tau > 0 && q < E->conf_tau ? 0 : 1; }
             else { q *= c; if (!(E->conf_tau > 0 && q < E->conf_tau)) kc = j + 1; }
             bool ok = (int)g[best * 3 + 1] == E->sp_d[j] && h_f2i(c) == h_f2i(E->sp_c[j]);
@@ -1520,14 +1510,15 @@ int Engine::spec_draft(int a, const int* toks, int pos0, int src) {
     commit_in_mtp = false;  // catch-up: MTP cache rows of the accepted positions + draft 1
     // confidence gate (GLM_CONF_TAU): keep drafting while the product of the drafts' MTP probabilities stays >= tau
     // (each verify row costs ~8 ms of CPU-lane bytes); with tau = 0 the chain is the fixed k
-    double q = sp_c[0];
-    int kc = conf_tau > 0 && q < conf_tau ? 0 : 1;
+    qe_glsp::Gate gate;
+    gate.pass(0, sp_c[0], conf_tau);
+    int kc = gate.kc;
     for (int j = 1; j < sp_k && kc == j; j++) {
         const int tk = sp_d[j - 1];
         sp_d[j] = mtp_pass(this, 1, &tk, pos0 + a - 1 + j, 2, j == 1 && !mtp_last1 ? a - 1 : 0, sp_c + j);  // chain from the last row's output
         if (hts) hts[NL * 8 + 2 + j] = rt_ns();
-        q *= sp_c[j];
-        if (!(conf_tau > 0 && q < conf_tau)) kc = j + 1;
+        gate.pass(j, sp_c[j], conf_tau);
+        kc = gate.kc;
     }
     sp_kcur = kc;
     if (hts) hts[NL * 8 + 5] = rt_ns();
@@ -1603,16 +1594,12 @@ int Engine::spec_step(int* outv) {
             o[j] = sample_from(tk, pp, -1);
             a = m;
         }
-    } else {
-        while (a < m && o[a - 1] == rows[a]) a++;
-    }
+    } else a = qe_glsp::accept_greedy(o, rows, m);
     const int a_nat = a;  // review r25 L2: the statistics count the model's acceptance, not the reply-end cut
     // round 25 ([glm-p3-turnend]): the reply ends inside this step (EOS, or the server's limit): rows past it are not
     // accepted, so the cache holds exactly the delivered reply (minus its last token) and the next turn extends it
-    if (sp_eos_stop)
-        for (int j = 0; j + 1 < a; j++)
-            if (is_eos(o[j])) { a = j + 1; break; }
-    if (sp_cap > 0 && a > sp_cap) a = sp_cap;
+    if (sp_eos_stop) a = qe_glsp::eos_cut(a, o, is_eos);
+    a = qe_glsp::cap_cut(a, sp_cap);
     sp_last_a = a;
     const bool undo = sp_watch && undo_prep();  // [glm-rel-stops] before the commit changes the conv history
     // round 11: the commit runs inside the first MTP pass graph when a draft pass follows (one host round trip less).
@@ -1685,8 +1672,7 @@ int Engine::spec_step_pick(int* outv, const int* drafts, int nd, const std::func
         }
         o[j] = t;
         a = j + 1;
-        if (sp_eos_stop && is_eos(t)) break;
-        if (j + 1 < m && t != rows[j + 1]) break;
+        if (qe_glsp::pick_stop(rows, m, j, t, sp_eos_stop && is_eos(t))) break;
     }
     st_ver_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - tv).count();
     const int a_nat = a;
@@ -1755,8 +1741,8 @@ bool Engine::undo_prep() {
 bool Engine::spec_trim(int c) {
     if (c == pos) return true;
     const int a = sp_last_a, pos0 = pos - a;
-    if (!sp_undo || ver_pending || a <= 0 || c <= pos0 || c > pos || (int)sp_hist.size() != pos) return false;
-    const int r = c - pos0;
+    if (!qe_glsp::trim_ok(c, pos, a, (int)sp_hist.size(), sp_undo, ver_pending)) return false;
+    const int r = qe_glsp::trim_rows(c, pos, a);
     std::atomic<int> ok{1};
     run_all([&](Worker& w) { if (!w.hist_io(false, a)) ok = 0; });
     CHECK(ok.load(), "trim: conv history copy missing");
