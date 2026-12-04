@@ -45,16 +45,22 @@ py tools/testkit/capi_drift.py
 py tools/testkit/test_sim_sched.py --policy both
 
 
-docker run --rm -i --network=none --cpus=8 --memory=16g -v "$ROOT":/r:ro nvidia/cuda:13.1.1-devel-ubuntu24.04 bash -s <<'CONTAINER'
+# ASan + UBSan for the C++ unit tests (opt-in; the python part runs as-is): QE_SANITIZE=1 bash tests/run_cpu.sh
+san_flags=""
+if [ "${QE_SANITIZE:-}" = "1" ]; then
+    san_flags="-fsanitize=address,undefined -fno-sanitize-recover=all"
+fi
+docker run --rm -i --network=none --cpus=8 --memory=16g -v "$ROOT":/r:ro -e QE_SAN_FLAGS="$san_flags" nvidia/cuda:13.1.1-devel-ubuntu24.04 bash -s <<'CONTAINER'
 set -euo pipefail
 mkdir -p /tmp/qe-cpu
 cd /r
+SANFLAGS="${QE_SAN_FLAGS:-}"
 
 build_run() {
     local name=$1
     shift
     echo "BUILD $name"
-    g++ -O1 -std=c++20 -pthread -I/r/src "/r/tests/$name.cpp" "$@" -o "/tmp/qe-cpu/$name"
+    g++ -O1 -std=c++20 -pthread -I/r/src $SANFLAGS "/r/tests/$name.cpp" "$@" -o "/tmp/qe-cpu/$name"
     echo "RUN $name"
     (cd /tmp/qe-cpu && "./$name")
 }
@@ -72,17 +78,17 @@ for name in \
 done
 build_run dflash_host_unit /r/src/safetensors.cpp
 build_run load_drop_unit /r/src/safetensors.cpp
-g++ -O1 -std=c++20 -pthread -I/r/src /r/tests/page_out_unit.cpp /r/src/safetensors.cpp -o /tmp/qe-cpu/page_out_unit
+g++ -O1 -std=c++20 -pthread -I/r/src $SANFLAGS /r/tests/page_out_unit.cpp /r/src/safetensors.cpp -o /tmp/qe-cpu/page_out_unit
 echo "RUN page_out_unit"
 (cd /tmp/qe-cpu && ./page_out_unit /tmp/qe-cpu)
-g++ -O1 -std=c++20 -pthread -I/r/src -DQE_FUZZ_STANDALONE /r/tests/kv_header_fuzz.cpp -o /tmp/qe-cpu/kv_header_fuzz
+g++ -O1 -std=c++20 -pthread -I/r/src $SANFLAGS -DQE_FUZZ_STANDALONE /r/tests/kv_header_fuzz.cpp -o /tmp/qe-cpu/kv_header_fuzz
 echo "RUN kv_header_fuzz"
 (cd /tmp/qe-cpu && ./kv_header_fuzz)
 build_run gptoss_cache_cpu /r/src/gptoss/capi_cache.cpp
 build_run inkling_cache_cpu /r/src/inkling/ink_capi_cache.cpp
 g++ -O1 -std=c++20 -pthread -I/r/src -I/r/src/gptoss /r/tests/gptoss_capi_unit.cpp \
     /r/src/gptoss/gptoss_capi.cpp /r/src/gptoss/capi_srv.cpp /r/src/gptoss/capi_cache.cpp \
-    -o /tmp/qe-cpu/gptoss_capi_unit
+    $SANFLAGS -o /tmp/qe-cpu/gptoss_capi_unit
 echo "RUN gptoss_capi_unit"
 (cd /tmp/qe-cpu && ./gptoss_capi_unit)
 CONTAINER
