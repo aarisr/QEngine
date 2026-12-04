@@ -467,6 +467,30 @@ int main(int argc, char** argv) {
         }
     }
     {
+        // modes.project present: the other mode's own range, scale and per-layer strength (src/steer.h:399-431). The
+        // fold still covers every file layer for both modes, so layer 3 (outside project's range) uses project's
+        // scale with its default strength there, and layer 4 uses project's own strength.
+        const std::string sp =
+            "{\"name\": \"vec2\", \"direction\": \"d\", \"effects\": {\"intended\": \"i\"}, \"mode\": \"add\", "
+            "\"hidden_size\": " + std::to_string(H) + ", \"layer_range\": [3, 4], \"scale\": 2, "
+            "\"per_layer_strength\": {\"4\": 3}, "
+            "\"modes\": {\"project\": {\"layer_range\": [4, 4], \"scale\": 0.5, \"per_layer_strength\": {\"4\": 2}}}, "
+            "\"vector_file_sha256\": \"" + sha + "\"}";
+        wr(dir + "/mm.gguf", gguf);
+        wr(dir + "/mm.json", sp);
+        qsteer::SteerSpec r;
+        if (expect_load_ok("modes.project", [&] { return qsteer::steer_load(dir + "/mm.gguf", "", H, LY, ""); }, &r)) {
+            EXPECT(r.mode == 0 && r.lo == 3 && r.hi == 4 && r.scale == 2);  // the default mode stays the top-level fields
+            EXPECT(r.md[1].lo == 4 && r.md[1].hi == 4 && r.md[1].scale == 0.5f);  // project's block, not the file's range
+            const float* w0 = r.w.data();
+            const float* w1 = r.w.data() + (size_t)LY * H;
+            EXPECT(ffeq(w0[(size_t)3 * H], 2) && ffeq(w0[(size_t)4 * H + 1], 12));  // add: scale 2, strength 3 at layer 4
+            EXPECT(ffeq(w1[(size_t)3 * H], std::sqrt(0.5f)) && ffeq(w1[(size_t)3 * H + 1], 0));  // project: sqrt(0.5 * 1)
+            EXPECT(ffeq(w1[(size_t)4 * H], 0) && ffeq(w1[(size_t)4 * H + 1], 1));  // sqrt(0.5 * 2) on the unit direction
+            EXPECT(r.log_line().find("other mode project layers 4..4") != std::string::npos);
+        }
+    }
+    {
         // the name defaults to the file stem when the sidecar has none
         wr(dir + "/s.gguf", gguf);
         wr(dir + "/s.json", "{\"direction\": \"d\", \"mode\": \"add\", \"hidden_size\": 4, "
