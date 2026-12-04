@@ -95,4 +95,5 @@ mkdir -p "$flash_model" "$logprobs_model"
 py tests/model_fixture.py "$flash_model"
 logprobs_think_end=$(py tests/model_fixture.py --model-type qwen3 "$logprobs_model")
 QE_MOCK_MODEL="$flash_model" py -m pytest -q tests/test_dependency_pins.py
+py -m pytest -q tests/test_model_fixture.py
 QE_MOCK_MODEL="$flash_model" QE_MOCK_LOGPROBS_MODEL="$logprobs_model" QE_MOCK_THINK_END="$logprobs_think_end" py tests/test_server_mock.py
