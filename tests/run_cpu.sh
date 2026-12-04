@@ -58,6 +58,7 @@ build_run() {
     echo "RUN $name"
     (cd /tmp/qe-cpu && "./$name")
 }
+build_run snap_policy_unit
 
 for name in \
     comm_rule_unit drv_gate_unit xchg_seq_unit sample_rng_unit archive_order_unit pool_order_unit pool_budget_unit \
