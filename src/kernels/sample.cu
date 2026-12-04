@@ -496,17 +496,7 @@ __global__ void __launch_bounds__(kAccThreads) accept_sampled_par_kernel(const f
 }
 
 // greedy acceptance (as spec.cu accept_kernel)
-__device__ void accept_greedy_dev(const SpecState& s, int k) {
-    const int n = *s.pos;
-    int a = 0;
-    while (a < k && s.tokens[a + 1] == s.out[a] && s.out[a] != s.eos0 && s.out[a] != s.eos1) a++;
-    s.emit[0] = a + 1;
-    for (int j = 0; j <= a; j++) s.emit[1 + j] = s.out[j];
-    for (int j = 0; j <= k; j++) s.mtp_tok[j] = s.out[j];
-    *s.acc = a;
-    *s.mtp_pos = n;
-    *s.hrow = 0;
-}
+__device__ void accept_greedy_dev(const SpecState& s, int k) { qe_spec::accept(s, k); }
 
 // every sequence of a batched step in one launch: block z = sequence z (each one sequential, as alone)
 __global__ void accept_batch_kernel(const float* gathered, int ngpu, AcceptBatch b) {
