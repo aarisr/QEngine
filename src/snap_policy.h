@@ -13,13 +13,16 @@
 #pragma once
 #include <cstddef>
 
-// Within the kind, the lowest value goes first, then the least recently used: value(entry) is 1
-// for a state past 32K tokens within 8K of its slot's current end, else 0 (no conversation
-// priority, user decision 2026-11-12; expensive to recompute: a near-max-context
-// conversation's end state and latest checkpoints stay while short prompts come and go; its
-// older turns' checkpoints do not).
+// Within the kind, evict the entry with the least reusable prefix tokens, then least recently used.
+// A state past 32K tokens and within 8K of its slot's current end is assigned its position as value;
+// all other states are worth 0. This preserves more recomputation work for long-context conversations
+// without changing the existing cutoff or giving conversations different priority.
 // S: sequence of entries with `.kind` (0/1) and `.used` (LRU tick). Returns the index of the entry
 // to overwrite with a new snapshot of kind `kind`, the store being full (size >= 1).
+inline int snap_value(int pos, int end) {
+    return pos >= 32768 && pos + 8192 >= end ? pos : 0;
+}
+
 template <typename S, typename V>
 size_t snap_victim(const S& snaps, int kind, int reserve0, V value) {
     const size_t total = snaps.size();

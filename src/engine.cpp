@@ -4095,7 +4095,7 @@ bool Engine::take_snapshot(const int* ids, int pos, int kind, int replace) {
         s = &snaps_[snap_victim(snaps_, kind, snap_reserve0_, [&](const Snapshot& x) {
             const bool ok = x.slot >= 0 && x.slot < (int)seqs_.size();
             const int end = ok ? std::max(seqs_[x.slot].pos, x.slot == cur_ && pf_of(cur_) ? pf_of(cur_)->n : 0) : 0;
-            return (int)(ok && x.pos >= 32768 && x.pos + 8192 >= end);
+            return snap_value(ok ? x.pos : 0, end);
         })];
     }
     s->slot = cur_;
