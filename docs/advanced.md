@@ -140,6 +140,23 @@ keep-alive and the log file are under [Failure handling](#failure-handling-and-h
 | `FLASH_MOE_DN_FX` | follows `FLASH_ATTN_CHUNK` | Decode expert sums in exact fixed point, part of what `FLASH_ATTN_CHUNK=1` does. | Rarely on its own. |
 | `FLASH_GRAPH_PRIO` | `0` | Opt-in: CUDA graph replays keep their stream priorities. `1`: prefill batches of at least `FLASH_GRAPH_PRIO_MIN` rows (`4096`); `2`: every graph. Off by default: long prefills get faster, but in the server the decode after them stayed about 20 % slower. | Only when you serve long prompts one at a time and decode speed does not matter. |
 | `FLASH_LOAD_THREADS` | `8` | Threads that gather the expert rows from the model files at load. | Rarely; a slow or fast disk may prefer another count. |
+| `QE_AR_OV_BLOCKS` | 8 at flash.cu:6621; 4 at comm.cu:1861 and comm.cu:2069 | Block count of the overlapped allreduce path: the fused tail in flash.cu uses 8 (sweep 4/8/12/16) while both call sites in comm.cu default to 4 and are read per call for in-process A/B. | only when tuning the overlapped allreduce path; 8 in the fused tail, 4 in the comm probes |
+| `QE_HOST_DEVFLAG` | 1 | Allocates and zeroes the device flag buffers (xflagd_, xqflagd_) on the host-staged transfer path. | no operator change: the device flag buffers are always allocated on this path |
+| `QE_HOST_DEVSLOT` | 1 (0 = unsupported, warning, ignored) | Former test switch for host-mapped receive slots in flash; setting it to 0 is no longer supported (host -> host copy nodes failed in the prefill graphs) and is ignored with a one-time warning. | no operator change: host-mapped receive slots are no longer supported and the value is ignored with a warning |
+| `QE_HOST_XPULL` | 1 | Enables device-side pulling of the peers' host-memory decode-exchange slots into this card's device slots (xpull), instead of every attention block polling the host flags and reading rows over PCIe. | no operator change: device-side pull of the peer's host slots is the supported path |
+| `QE_HOST_XPULL_IDX` | 1 | When 0, the xpull (peer pull into this card's slots) is skipped for kind 2 (indexer keys, flags only); when 1 the pull kernel runs for all kinds. | only when profiling: `0` skips pulling the indexer keys (flags only) to measure the cost |
+| `QE_SHARED_L2_DIR` | no default (unset/empty = shared L2 off) | Directory of the qflash shared-L2 prefix cache; unset or empty leaves prefix sharing off, an unwritable directory turns it off with one log line. | set it to a writable directory to turn on the shared-L2 prefix cache; unset or empty leaves it off |
+| `QE_SHARED_L2_GB` | 32.0 | Size in GB (clamped at 0) of the global shared-L2 page pool, converted to bytes. | when the machine has more or less free host RAM to give the shared-L2 pool |
+| `QE_SHARED_L2_PAGES` | unset = no page advice | Sets the shared-L2 page advice: "thp" uses MADV_HUGEPAGE, "4k" uses MADV_NOHUGEPAGE, anything else leaves it unchanged. | only on machines where huge pages hurt; `thp` / `4k` pick the page advice |
+| `QE_SHARED_L2_PIN_GB` | 16.0 | GiB cap on the pinned pages of the shared L2 (Flash/SP) cache, floored at 0. | when the pinned share of the shared-L2 cache should be smaller (or larger) than 16 GiB |
+| `QE_SHARED_L2_PUBLISH_QUEUE` | 2 | Queue depth of the asynchronous writer that publishes shared-L2 prefix objects (sp_publish_queue); clamped to be at least 0. | only when profiling the asynchronous publish writer |
+| `QE_SHARED_L2_RW_PIN` | 1.0 | When non-zero, the shared-L2 prefix objects are pinned read-write (rw_pin) instead of read-only. | only when profiling: pin the prefix objects read-write instead of read-only |
+| `QE_SHARED_L2_WRITER_GB` | 8.0 | Per-writer quota in GB (sp_quota) for writing prefixes into the shared-L2 cache. | only when profiling the per-writer write quota |
+| `QE_STEER_LAYERS` | no default; unset = vector's defaults | Overrides the steering vector's layer range as lo:hi; an unparseable value sets both bounds to -9 (error). | with a steering vector, to override its layer range as `lo:hi` |
+| `QE_STEER_MODE` | unset = vector's default mode | Overrides the steering vector's mode: "project" (1), "add" (0), anything else is an error (-9); unset keeps the vector's default. | with a steering vector, to override its mode (`project` / `add`) |
+| `QE_STEER_OFF` | 0 | Disables steering: sets the selected steering vector to -1 in the loader and installs steering slot 0 as off (read again at flash_main.cpp:485). | to disable steering without removing the vector files (`1`) |
+| `QE_STEER_SCALE` | 1.f | Scale of the layer-output steering vector for a flash run, set on every worker's steer slot together with the steering mode and layer range. | with a steering vector, to scale its effect up or down |
+| `QE_STEER_VEC` | no default (unset = the default vector def) | Selects a steering vector by name among the loaded vectors at flash start; QE_STEER_OFF=1 disables steering entirely. | to select which steering vector to apply at flash start |
 
 The engine reads more `FLASH_*` variables: kernel variants kept as off-switches and experiments, and trace switches
 for bug hunting. The defaults are the measured best.
@@ -509,6 +526,243 @@ the block mode, which uses the same index map without the paper's training for b
 | `QE_HOST_CE` | `2` | Without P2P: the prefill all-reduce copies its rows through pinned host memory by DMA (3 cards). `1` uses the driver's peer copies, `0` the pre-1.3.4 path. |
 | `QE_KV_SPLIT` | auto | Position split of the KV heads 1 and 2 (3 cards with P2P only); `0` = the old layout. |
 | `QE_STEER`, `QE_STEER_DIR`, `QE_STEER_DEFAULT` | - | Activation steering (both models), see [Activation steering](#activation-steering). |
+| `QE_AB_PAR` | 1 | Controls whether the small DeltaNet gate (ab) projection runs in parallel on pf_stream_ beside in_proj when the row count is small (m <= kMaxGemvTokens). |
+| `QE_AHEAD_LOG` | 0 | When non-zero, enables per-step logging of why a single step is not queued ahead (counters for constrained, room, end, and lookup reasons). |
+| `QE_ARCHIVE_MIN` | 2048 (member archive_min_, engine.h) | Minimum sequence length (tokens) before a session's KV prefix is archived to the host pool; shorter sequences are skipped unless forced. |
+| `QE_ARCHIVE_PINNED` | 1 | Starts the pinned host-memory pool for archiving and prefix caching (sized by QE_ARCHIVE_SLAB_GB) when nonzero. |
+| `QE_ARCHIVE_SLAB_GB` | 4.0 | Size in GB of each pinned host-RAM slab used by the archive/pinned-prefix snapshot buffers (hpool_); also the unit the memory-pressure path releases archives in. |
+| `QE_ARF_XN` | 0 | If non-zero, the deferred copy-engine all-reduce tail also writes the bf16 xn rows, not just their int8 copy. |
+| `QE_AR_B16` | 1 | Enables the bf16 output mode of the W4A8 GEMM for the partial rows that only feed the deferred prefill all-reduce, halving the bytes with bit-identical sums (the AR rounds to bf16 anyway). |
+| `QE_AR_CE` | 1 | Enables the copy-engine prefill all-reduce (host-staged peer copies, wait on host-side events) for 3-GPU, no-peer-access setups with the xfer == kXferHost host path. |
+| `QE_AR_CEOF` | 0 | Enables the copy-engine owner-finished prefill all-reduce path in the model, and (with QE_AR_CE=1) allocates the receive-row buffers in the comm layer. |
+| `QE_AR_OWNFIN` | 0 | Owner-finished all-reduce: the owners of the rows add, norm and quantize and send the int8 rows instead of a finishing kernel over all rows (off by default: slower). |
+| `QE_ATTN_DEC8` | 1 (on; at model.cpp:1583, and at attn_prefill.cu:3729's attention_dec8_enabled) | Enables the 8-bit/4-bit decode attention kernel; must be on (with QE_ATTN_DEC8D=2) for the 4-bit KV cache to be used. |
+| `QE_ATTN_DEC8D` | 2 | Selects the attention decode kernel mode (2 = the fused attn_dec8d kernel, read again in dec8d_mode in attn_prefill.cu); only with it (and QE_ATTN_DEC8=1) does a 4-bit KV cache stay on, else it falls back to FP8 KV. |
+| `QE_BATCH_MAXROWS` | 64 | Caps the rows of a batched speculative step (drafts per sequence times sequence count); 33-64 rows run the wide GEMV kernel gemv_w4hx, clamped to [8, kMaxBatchRows]. |
+| `QE_BATCH_ROWS` | 24 | Number of rows per batched decode step (rows = sequences x MTP drafts, up to 8 sequences; 24 = two drafts at 8 sequences). |
+| `QE_BENCH_G0` | 6 | Number of the 8 query heads the qe_bench_attn microbenchmark assigns to KV head 0 (per-GPU head grouping of the bench shape; QE_BENCH_G0=4 models GPU1's 4+4 split). |
+| `QE_BENCH_H` | 5120 | Hidden size used by the all-reduce communication benchmark (QFN uses 2560). |
+| `QE_BENCH_NONORM` | 0 (off) | In the qe_bench_allreduce2 benchmark, makes QFN decode use a plain add with no fused norm. |
+| `QE_BENCH_XH` | 0 | Wide-GEMV bench flag: 1 also allocates and writes the XH (bf16 half) copy like the engine; 2 means XH only (no bf16 xn), read again on the next line as xhmode. |
+| `QE_CE_DEBUG` | no default; unset = off | When set to any value, the copy-engine copy thread logs the first few sequence copies to stderr. |
+| `QE_CE_PACK_BLOCKS` | 8 | Block count passed to ce_pack() when packing all-reduce rows for the copy-engine path; read identically at both call sites (model.cpp:3305 and :3340). |
+| `QE_CE_PACK_MAIN` | 1 | Whether the main (non-bf16-partial) all-reduce rows are packed to bf16 on the main stream with all SMs before the copy-engine transfer, when CE packing is on (otherwise only the own-finish rows are). |
+| `QE_CKPT` | 8192 (member ckpt_every_, engine.h) | Checkpoint spacing of a prompt's prefill: state is saved every QE_CKPT tokens, rounded down to a multiple of 256 (minimum 256). |
+| `QE_CKPT_KEEP` | ckpt_keep_ (existing value); clamped to at least 1 | When set, overrides how many periodic/tail checkpoints a prefill keeps, with older ones overwritten. |
+| `QE_COST_MEASURED` | 1 | Whether the adaptive draft-count chooser (next_k) estimates the speculative cost c0/c1 from measured time/token statistics once more than 8 observations exist, instead of the configured costs. |
+| `QE_DBG_NOWAIT` | no default; unset = off | When set, skips the cudaStreamWaitEvent on the ready events of the decode stream. |
+| `QE_DBG_SKIP` | 0 (nothing skipped) | Timing-experiments-only bitmask of kernels to skip (results are wrong): deferred AR tail, DeltaNet between in/out proj, MTP pass of prefill chunks, prefill attention core, ab projection, all-reduce wait, prefill all-reduce kernels. |
+| `QE_DEC38_MAX` | kD8RsMax (53248) | Key count up to which decode attention uses ~38 splits (plus the n=1 row split), via dec38_max(). |
+| `QE_DEC_CHUNK_MIN` | -1 | fp8 decode attention split rule: default -1 gives ~38 splits up to 52K keys, 0 the old L/82 rule, N > 0 the old rule with at least N keys per split (length-only, so it never breaks MTP == greedy). |
+| `QE_DF_ADAPT` | 1 if workers_.size() > 1 else 0 | Enables adaptive draft-count selection in the DFlash2 drafter. |
+| `QE_DF_ADAPT_LOG` | 0 (none) | How often to log a line about the adaptive DFlash draft count: one line every that many adaptive verifications, 0 disables it. |
+| `QE_DF_ADAPT_MIN` | 2 | Minimum number of DFlash2 drafts verified per step under adaptive drafting, clamped to 1..kDflDrafts. |
+| `QE_DF_ADAPT_PROBE` | 16 | Steps between probe steps of the DFlash2 adaptive block-draft count, which re-measures how many of the 7 block drafts a step verifies. |
+| `QE_DF_BCAST` | 1 | Enables broadcasting in DFlash on multi-GPU (d->bcast = ngpu_ > 1 and non-zero); 0 disables. |
+| `QE_DF_BROWS` | 32 | Maximum number of rows (GEMV path) that block-drafting batched steps may use, where each sequence verifies its whole block (8 rows). |
+| `QE_DF_COPY` | 1.0 | Threshold (opt-in, off at >= 1) below which a single-sequence step uses the ring copy chosen by dcopy_. |
+| `QE_DF_HEAD` | unset = empty string (full = false) | Selects the DFlash2 drafter codebook variant; "full" loads the full codebooks instead of the truncated ones. |
+| `QE_DF_KP8` | 1 | If non-zero, the drafter's kernel_projection weights are kept as INT8 plus group scales (kp/2 + kp/128 bytes) instead of full size; read the same way at dflash.cpp:212. |
+| `QE_DF_MTPKV` | 1 | In DFlash2 block steps, whether the MTP pass rows are appended to the deferred MTP KV ring (or run mtp_forward kv-only) instead of the full MTP layer; also gates the ring allocation in dflash.cpp. |
+| `QE_DF_MTPKV_ONLY` | 1 | In DFlash2 block steps the MTP pass keeps only its KV cache instead of running the whole MTP layer (0: whole layer); the same value also gates the deferred MTP KV ring in dflash.cpp:331. |
+| `QE_DF_RINGS` | max(2, df_batch_ + 1) (member df_batch_) | Number of DFlash2 drafter rings; batched block-draft steps need their own ring each, and the load check retries with 2 rings when memory does not fit. |
+| `QE_DF_TEST_OOM` | -1 | Test-only: when equal to this GPU's rank, the drafter load throws an out-of-memory error at its end. |
+| `QE_DF_TP` | 1 (on when ngpu > 1) | Splits the DFlash2 drafter's MLP over the cards (tensor parallel); only active with more than one GPU. |
+| `QE_DISK_EAGER` | 0 | Enables the eager disk cache: every conversation is written to the disk cache once archived after a reply, instead of lazily. |
+| `QE_DISK_EAGER_Q` | 8 | Capacity (at least 1) of the eager queue for disk cache writes (eager_cap_). |
+| `QE_DNB_NK` | 6 | nk (K-head count) of the DeltaNet microbenchmark's shape; the QE_DNB_* variables let the bench use other cards' shapes (e.g. 1 card 16/48). |
+| `QE_DNB_NV` | 16 | Number of value heads (nv) for the delta-network DnBench benchmark shapes (set with QE_DNB_NK, e.g. 1 card 16/48). |
+| `QE_DN_AB` | 1 | With fused DeltaNet prefill, uses the fused dn_ab_prefill projection for the ab matrix with a single ab slice when enabled. |
+| `QE_DN_CORE2_SINGLE` | 0 | Forces the dn_core2 kernel on single-sequence DeltaNet passes: 0 off unless forced, 1 = spec and plain, 2 = spec only, 3 = plain only; in the qe_bench_dn_single harness it also disables the CPT-variant requirement. |
+| `QE_DN_DEBUG` | no default (unset = off) | When set to any non-empty value, prints amax/nan debug statistics of the sequence- and chunk-based DeltaNet outputs in qe_test_dn_chunk. |
+| `QE_DN_DUMP` | 0 | If non-zero, rank 0 dumps the DeltaNet state before and after every worker step (dn_dump). |
+| `QE_DN_LAZY` | 3 | Lazy state writes for single-row DeltaNet steps: the state is written every T-th step (T = this value). |
+| `QE_DN_SINGLE_CPT` | -1 | Selects the single-sequence DeltaNet core kernel variant by CPT (threads per token: 2/4 unpadded, 3/5/6 padded, 0 off); -1 (default) lets the code pick per shape, and the bench at capi.cpp:1490 accepts any of 2..6. |
+| `QE_DRAFT_HEAD_W4` | 1 | Whether the MTP draft head is loaded INT4-quantized (reusing the RTN g128 INT4 verify-head matrix) instead of 16-bit. |
+| `QE_EARLY_DEPTH` | -1 | Row count the early (fused) decode all-reduce GEMV processes: depth >= 0 uses that value, otherwise 2 (passed to gemv_w4h_early). |
+| `QE_EARLY_FUSED` | true | Selects the fused early all-reduce path, running the all-reduce inside the consumer GEMV kernel; off for the host decode path. |
+| `QE_EARLY_GEMV` | 0 (off; 1 alone is read as 7) | Bit mask of the consumer sites (1 gate_up, 2 next full-attention qkv, 4 next DeltaNet in) where the fused early all-reduce runs inside the consumer GEMV. |
+| `QE_EARLY_RANKS` | 7 | Bitmask of ranks (GPUs) that use the early all-reduce in allreduce_early(); a rank acts only when its bit is set. |
+| `QE_END_CUT` | member end_cut_ (applied only if set) | When at least this many tokens are prefilled, a prompt-end state is kept one token before the end so an identical prompt reuses it instead of falling back to a checkpoint; 0 turns it off. |
+| `QE_GLU` | true (member glu_, model.h) | Fused silu(gate) * up in the gate_up matmul epilogue of the MLP weights. |
+| `QE_GPU_OTHERS_TEST` | no default; unset = normal | Test hook for finding other GPUs: nopid finds our entry by usage as in a container; nonvml behaves as if NVML were absent. |
+| `QE_GRAPHS_BATCH` | 24 | How many batched decode-step CUDA graphs to cache (each costs ~7 MB VRAM); repeated batch keys reuse a cached graph instead of a new eager launch. |
+| `QE_GRAPHS_SPEC` | 64 | Cap on the number of decode-step CUDA graphs captured; each graph costs ~7 MB of VRAM. |
+| `QE_GRAPH_STATS` | 0 | Enables periodic rank-0 logging of the number of batch-graph captures, their ms cost each, and the counts of successful and failed batch-graph updates. |
+| `QE_GRAPH_UPDATE` | 1 | Enables in-place updates of a cached batch CUDA graph executable of the same structure instead of instantiating a new graph; 0 disables the update path. |
+| `QE_HEAD_W8` | 1 | Loads the lm head as W8 (INT8, group 128, like GGUF Q8_0) by default, halving the largest per-token read; QE_HEAD_W8=0 keeps the bf16 head. |
+| `QE_IDLE_POLL_S` | 0 | Period in seconds of an optional VRAM idle-poll heartbeat while the engine is idle; 0 disables it (work, admission and KV growth tick themselves). |
+| `QE_KV4_STAGE16` | 0 | When non-zero, doubles the per-key staging bytes of the 4-bit KV cache and runs the bf16 prefill staging kernels instead of the 8-bit path (test mode). |
+| `QE_KVQ_EMU` | 0 | Quality gate: fake-quantises the main layers' K/V at write time (bf16 cache, QE_KV_FP8=0); QE_KVQ_EMU_MTP=1 extends it to the MTP layer. |
+| `QE_KVQ_EMU_MTP` | 0 | Extends the QE_KVQ_EMU fake-quantization quality gate to the MTP layer (0: main layers only). |
+| `QE_KVQ_SINK` | 0 | Positions below it are not fake-quantized in the KV cache write (attention-sink test), used together with the QE_KVQ_EMU fake quantization. |
+| `QE_KV_PERIOD` | kvs_.period when unset (comment: default 1024) | Positions per KV ownership period; only applied when the variable is set, clamped to >=64 and rounded to a multiple of 32. |
+| `QE_KV_SPLIT_FILE` | empty (kv_split_<model>_g<gpus>.txt under the disk cache dir is derived) | File in which the chosen kv-split shares are stored and restored across restarts to stay reproducible; when unset it defaults to a per-model file under $QE_DISK_CACHE or ~/.cache/qengine. |
+| `QE_KV_XDIV` | ash_.xdiv (model-derived; only read when set) | Overrides the attention shape's KV head split factor (xdiv) when set. |
+| `QE_KV_XSKIP` | 1 (member ash_.xskip, ops.cuh) | Enables the position-split kv-head (kv_x == 3) skip/exchange check in decode attention; 0 makes the peer exchange always needed/present. |
+| `QE_LKB` | 1 | Enables per-slot LKB history buffers for batched steps (0 = off). |
+| `QE_LKB_CHECK` | 0 (off) | Debug check: for a slot that needs no lookup upload, the card's stored history must equal the host's tokens. |
+| `QE_LKB_EMA_MIN` | 2.0 | EMA floor for the look-ahead batch (LKB) per slot: if the slot's EMA drops below it, LKB mode resets to 0 with a 16-step cool-down and the EMA re-seeded to 3.5. |
+| `QE_LKB_HOLD` | member lkb_hold_ | Number of steps a slot may go without a lookup find before the MTP path runs again. |
+| `QE_LKB_MIN` | lkb_min_ (member default, not a literal) | Fewest lookup drafts worth a lookup-batch step (lkb_min_). |
+| `QE_LKB_MUL` | 1.5f | Multiplier on each lookup slot's recent-acceptance EMA that caps the Li lookup drafts it may take when a batched step grows its rows (0 disables the cap). |
+| `QE_LKB_Q` | 1 | Enables LKB queue-based ordering of the candidates when the engine schedules batched steps. |
+| `QE_LKB_ROWS` | 32 (the member lkb_rows_ default in engine.h) | The number of rows a batched lookup step may grow to (bounded by kMaxBatchRows). |
+| `QE_LKB_STATS` | 0 | If >0, prints an LKB statistics line to stderr every that many batch steps; 0 (default) disables the print. |
+| `QE_LK_LMAX` | kMaxLookupK (only read when set, clamped to 1..kMaxLookupK) | Maximum match length K used to initialize the lookup table (lk_init). |
+| `QE_LL` | use_ll_ (existing value) | When set, overrides the use_ll_ flag from the environment. |
+| `QE_LL16` | 1 (at both model.cpp:2172 and comm.cu:1809) | Minimum number of rows for the packed LL16 allreduce protocol (0: off); one protocol for every row count keeps the norm bit-identical between MTP and greedy. |
+| `QE_LSA_BENCH_RUNS` | 0 | Number of extra lsa_select runs of the LSA benchmark's determinism check (0 = a single run); the results are compared by hash. |
+| `QE_LSA_BENCH_TIES` | 0 | Bench-only: number of bit-identical centroids placed right below the 100 best ones, so the exact fallback has N ties at its threshold key (and the query rows match them). |
+| `QE_LSA_CHECK` | 0 | Debug: verifies every card's device LSA counts match the host ones. |
+| `QE_LSA_DUMP` | unset = off (no dump directory) | Debug: for the prefill micro-batch holding position QE_LSA_DUMP_POS, writes each full-attention layer's q rows, K/V arrays and position maps to this directory for the Python reference. |
+| `QE_LSA_DUMP_LAYERS` | no default (unset = no layer filter) | Comma-separated list of layer ordinals for which the LSA dump (QE_LSA_DUMP directory) fires; layers not in the list are skipped. |
+| `QE_LSA_DUMP_POS` | -1 | Position of the prefill micro-batch (with QE_LSA_DUMP=<dir>) whose full-attention q rows and K/V arrays are dumped with their position maps for the Python reference; -1 disables the dump. |
+| `QE_MEMAVAIL_GB` | unset = off (real MemAvailable is read) | Tests only: pretends the host had this much MemAvailable at startup (archive pools' charged bytes come off it); @<file> re-reads the value from that file every 100 ms. |
+| `QE_MEMP_PSI_FILE` | /proc/pressure/memory | Path of the memory-pressure PSI file sampled by the host-pressure monitor; unset falls back to /proc/pressure/memory. |
+| `QE_MEMP_VMSTAT_FILE` | /proc/vmstat | Overrides the path of the vmstat file the host memory-pressure monitor reads for swap-in detection; when unset or empty, /proc/vmstat is used. |
+| `QE_MTP_ADAPT` | 1 (member adapt_, engine.h) | MTP draft-count adaptation mode: 0 fixed k, 1 per-depth statistics (default), 2 grow/shrink heuristic. |
+| `QE_MTP_BATCH_ADAPT` | 1 if devices.size() > 1 else 0 | Enables per-sequence MTP batch adaptation of the draft count (default on with more than one device). |
+| `QE_MTP_BATCH_EXPLORE` | 1 (on) | Whether the batched MTP draft sharing explores (rotates the exploration index by epoch % m); off passes -1 to qe_mba::share. |
+| `QE_MTP_BATCH_EXTRA` | 2 (member mba_extra_) | Extra sequences (beyond one) added to a batched MTP verification under the adaptive batching, clamped to 0..kMaxSpecK. |
+| `QE_MTP_BATCH_FLOOR` | member mba_floor_ (clamped to >= 0) | Overrides the floor of the adaptive MTP batch-draft parameters; the value is clamped to be non-negative. |
+| `QE_MTP_BATCH_HYST` | mba_hyst_ (member default, clamped to >= 0) | Sets the hysteresis of the adaptive MTP batch draft count (mba_hyst_), clamped to non-negative. |
+| `QE_MTP_BATCH_LOG` | 0 | Prints a shared-verification (mba) statistics line every that many steps of batched MTP verification; 0 means no logging. |
+| `QE_MTP_BATCH_MIN` | mba_min_ (existing value); clamped to 0..kMaxSpecK | Overrides the minimum MTP batch draft count, clamped between 0 and kMaxSpecK. |
+| `QE_MTP_BATCH_PASS` | 0.02 (the member mba_pass_ default in engine.h) | The pass threshold of the batched adaptive MTP draft share (floored at 0.0). |
+| `QE_MTP_BATCH_PERIOD` | 32 (member mba_period_) | Number of steps between batched MTP verifications, clamped to at least 1. |
+| `QE_MTP_FP8` | true | Whether the MTP layer's KV cache is fp8 (mtp_fp8()); on by default, and the engine additionally requires it with QE_KV_FP8 for the KV-split stats exchange in the batched fp8 attention path. |
+| `QE_MTP_LAST` | 1 | In the MTP prefill, only the prompt's last row goes through the whole MTP layer as a decode-sized pass (0: every row). |
+| `QE_MTP_OVERLAP` | 1 | When m >= overlap_min(), the MTP prefill uses the overlapping path (mtp_forward_prefill); with it off the plain mtp_forward runs instead. |
+| `QE_MTP_SCALE` | 1.0 (1.f) | Multiplies the MTP layer's KV scale (mtp_vs_ * mtp_sc_mul_) when scaling MTP values. |
+| `QE_MTP_W4` | 1 (on) | Loads the MTP layer's linear weights in W4 quantization instead of full precision. |
+| `QE_MTP_WINDOW2` | falls back to QE_MTP_WINDOW default (-1) | Sliding-window override for the recursive MTP draft passes 2..k only; it affects which tokens are proposed, never the output. |
+| `QE_OVERLAP_MIN` | 128 (kOverlapMin, common.h) | Minimum prompt length m at which the overlapping MTP prefill path (mtp_forward_prefill) is taken. |
+| `QE_PATTN_KSC` | 1 | Makes the patten test allocate the per-key int8 K-scale scratch buffers (0: computed in-kernel). |
+| `QE_PATTN_KVW` | 1 << 30 (capi bench reads 32768) | Caps the window width in rows of the precomputed windowed K/V of prefill attention packed into the idle delta-net buffers; the capi bench allocation instead reads it with default 32768. |
+| `QE_PATTN_KVW2` | 32768 at model.cpp:1529; 16384 at capi.cpp:1022 | Window size in rows (multiple of 1024) of the K/V window buffers of the persistent windowed prefill attention (attn_pkp); the model carves them into idle delta-net buffers while the capi bench allocates its own. |
+| `QE_PATTN_QF` | 1 (on) | Allocates the persistent prefill-attention scratch buffers for the qf (query factor) and qsq (squared query) arrays. |
+| `QE_PCHK_V` | no default; unset = off | When set, prints per-row, per-head (first two heads) cosine similarity and norms comparing the computed output to the reference. |
+| `QE_PF_EAGER` | 1 (on) | A short prefill pass without a cached graph is launched eagerly (forward) on its first use instead of capturing a whole-model graph; 0 always uses a graph. |
+| `QE_PF_MB` | 0.0 (off) | L2 prefetch size in MB of the next weights done beside each decode all-reduce; default off since the RS+AG all-reduce made it slower. |
+| `QE_PKP_TRACE` | unset = off | File to write the last call's persistent prefill kernel (pkp) trace items to (65536 x 128 words, written in binary). |
+| `QE_POOL_GROW_FRAC` | 0.25 | Fractional headroom term used by round_cap() when a VRAM pool region grows, so a growing conversation moves rarely. |
+| `QE_POOL_HEADROOM` | 4096 | Headroom in pool tokens added when a conversation's capacity is rounded up (Engine::round_cap), so a growing conversation is rarely re-placed. |
+| `QE_POOL_LOG` | 0 | When non-zero, logs pool slot moves and resizes (Engine::place) with the old and new region and the held rows. |
+| `QE_PREFILL_INT8` | 1 (display line; functionally, gemm.cu: unset = 31 = all int8 classes) | Selects the W4A8 (int8) vs fp16-accumulate prefill GEMM: 1/all (default), 0, or a comma list of the classes gu, in, out, down, fc; read as env_int in model.cpp (a log line) and as env_str in gemm.cu (the actual class mask). |
+| `QE_PREFILL_OVERLAP` | 1 | Enables the overlapped prefill path: chunks of at least overlap_min() rows take forward_prefill (and mtp_forward_prefill) instead of the plain forward pass. |
+| `QE_PREFILL_TAIL` | 32 | If a prefill chunk's tail sticks out at most this many tokens past a multiple of 256 rows, the chunk is shortened to the 256 boundary to avoid a whole extra block of prefill GEMMs. |
+| `QE_PROF_AT` | -1 (off) | Debug: with nsys --capture-range=cudaProfilerApi, turns the profiler on for the one prefill chunk starting at row i in [prof_at, prof_at + m). |
+| `QE_SHARE_PREFIX` | share_prefix_ (existing value) | When set, overrides the share_prefix_ flag from the environment. |
+| `QE_SIBLING_RESCAN_S` | 60 (0 = off) | How often (in seconds) the archive sibling directories are rescanned for external writes; 0 disables the rescan. |
+| `QE_SNAP_CKPT_RESERVE` | member snap_reserve0_ (max_snaps_/2; applied only if set) | Overrides how many snapshot-store entries checkpoints keep for themselves (snap_reserve0_), clamped to [0, max_snaps_]. |
+| `QE_SPEC_BATCH` | 1 | Accepts all sequences of a batched speculative step in one kernel launch; 0 does one launch per sequence (same arithmetic). |
+| `QE_SPEC_COST` | no default (unset keeps cost0_=8.0, cost1_=0.65, engine.h) | Sets the (cost0, cost1) step-time model in ms (cost0 + cost1 * k) used by the speculative draft-count selection. |
+| `QE_TAIL_CKPT` | 8192 (member tail_ckpt_) | In the last N tokens of a prompt, save a checkpoint at chunk boundaries at least kChunk apart so requests sharing everything but the tail resume close to where they diverge. |
+| `QE_TEST_GRAPH_OOM` | 0 | Test knob that makes CUDA graph instantiation fail on rank 0 as if no VRAM were available, exercising the no-graph fallback path. |
+| `QE_TEST_UNPARK_MISS` | 0 | Test hook that forces no_reuse_ on resume so the held state does not serve. |
+| `QE_TIMING` | 0 (off) | Prints one line per start with the time of each phase (slot choice, archiving the slot's previous context, pool room, cache search, restore copy). |
+| `QE_AR_BLOCKS_ALL` | 0 | Experimental override: when non-zero, caps the block count of the large allreduce path (m > kMaxGemvW4Tokens) regardless of whether it runs overlapped. |
+| `QE_AR_COAL` | true (1; off only if set to 0) | Enables the coalesced allreduce layout (Comm.c.coal) when creating the allreduce communication buffers. |
+| `QE_AR_DEFER` | 1 | Enables allreduce_deferrable() so rows that only feed a W4A8 GEMM may take the deferred copy-engine all-reduce path. |
+| `QE_AR_LOSSLESS` | 8 | Minimum rows for the packed (lossless) LL16 all-reduce protocol: the packed kernel is used when mode is 2 and m is at least this value; 0 turns it off. |
+| `QE_AR_PACE` | 0 | Sets bit 32 of the defer flag mask passed to the allreduce_rs_rows_kernel launches (alongside QE_DBG_AR bit 0 and QE_AR_W16 bit 16). |
+| `QE_AR_Q` | 0 (off) | Experimental, lossy quantized LL allreduce path for multi-GPU decode: nonzero selects allreduce_llq_kernel (2: one variant, 1: another), 0 keeps the normal path. |
+| `QE_AR_RSUM` | 1 | Gate for ar_rsum(), the reduce-sum variant of the all-reduce; returns the switch state directly. |
+| `QE_AR_RS_MIN` | 3 | Minimum rows before the decode all-reduce takes the reduce-scatter + all-gather path (MODE 2) instead of the plain LL16 all-reduce. |
+| `QE_AR_RS_ROWS` | true | Enables (default) or disables the RS rows allreduce path for multi-GPU when the row-count, p2p and hidden-size conditions hold; read in three places in comm.cu with the same meaning. |
+| `QE_AR_W16` | 0 | When set, ORs the 16 bit into the option flag passed to the deferred allreduce_rs_rows_kernel call (alongside the QE_DBG_AR and QE_AR_PACE bits). |
+| `QE_ATTN_CC` | 0 | Selects CUDA-core attention instead of the default path; unsupported with shared prefix or position splitting, and disables the sibling (dec8d) kernels in sib_kernels_ok. |
+| `QE_CE_NOWAIT` | 0 (off) | Debug switch: when nonzero, ce_wait returns without launching the device-side wait kernel (no device-side wait). |
+| `QE_CE_SUM_BLOCKS` | 64 | Upper bound (together with m / ngpu) on the block count of the copy-engine allreduce sum kernel, used in ce_sum and ce_finish. |
+| `QE_COMM_CHECK_TEST` | unset = off | Test hook: ld\|st\|ce[:i-j] writes 64 all-ones bytes into the received rows of that transport before the verify, injecting a fault (e.g. a failed PCIe read). |
+| `QE_COMM_CORUN_MS` | 1500.0 | Millisecond time budget for the comm probe's co-run timing loop (reps/runs from QE_COMM_CORUN_REPS/RUNS). |
+| `QE_COMM_CORUN_REPS` | 8 | Number of repetitions of the co-run micro-benchmark (a local compute proxy timed alone and beside each transport's traffic) in the comm probe; at least 1. |
+| `QE_COMM_CORUN_RUNS` | 5 | Number of repeated runs of the comm probe's co-run tax measurement (at least 1, within the QE_COMM_CORUN_MS budget); the medians decide the transport choice. |
+| `QE_COMM_PROBE_MB` | 16 | Size in MiB of the source/destination buffers used by the start-up inter-GPU bandwidth probe (minimum 1). |
+| `QE_COMM_PULLM` | no default; unset = no override | Test hook that overrides the pullm pair mask (hexadecimal) for the comm probe, noted in the printed pairs string. |
+| `QE_COMM_TEST_TAX` | unset = off | Test hook: store,load,ce floats that replace the measured co-run tax medians of every GPU pair, so the auto prefill/decode picks run as on a board with that tax. |
+| `QE_D8_ROWSPLIT` | 2 | Row-split mode of the attn_dec8d kernel: 0 off, 1 always (microbench), 2 auto (one sequence, gated by context length). |
+| `QE_DBG_AR` | 0 | Debug value OR-ed into the option flag of the deferred allreduce_rs_rows_kernel call (combined with the QE_AR_W16 and QE_AR_PACE bits). |
+| `QE_DECODE_BENCH_REPS` | 8 | Repetitions of the decode-communication micro-benchmarks (host and P2P paths at 4 and 16 rows) that feed the decode-rule veto in the comm probe; at least 1. |
+| `QE_DECODE_TEST_STORE_US` | 0.0 | Test-only: when positive, comm_test_spin launches a spin kernel spinning this many microseconds to simulate a store delay. |
+| `QE_DNO_I8` | 0 (off) | Opt-in to quantizing the producer's out_proj (dn_out, k=2048) input to INT8 for the next W4A8 GEMM, instead of leaving it unquantized. |
+| `QE_DN_CHUNK` | 64 | Minimum rows for the chunked DeltaNet front-end path (dn_chunk_min); the capi bench forces it to 1 (chunked) when the variable is not already set. |
+| `QE_DN_CORE2` | 0 | Lane count of the dn_core2 DeltaNet kernel: value 1 means 2 lanes for a single segment and 8 otherwise, other values pass through, 0 keeps the normal path. |
+| `QE_DN_CORE3` | 1 | Default enable for the dn_core3 segmented delta-network kernel path (overridable in tests via dn_core3_set). |
+| `QE_DN_CORE3_BPS` | the occupancy-computed blocks-per-SM (capped downward only) | Caps the number of concurrent dn_core3 kernel blocks per SM (bps) below the value CUDA occupancy computes; the grid is then min(tiles, bps * nSMs). |
+| `QE_DN_CQK` | 1 | Gate for dn_prefill_fused(): with it on, DeltaNet prefill takes the fused path when m >= dn_chunk_min() and m > kMaxGemvW4Tokens. |
+| `QE_DN_CQKW` | 0 | Enables the windowed convqk kernel in DeltaNet prefill (proj read once per value); with QE_DN_H16 also set, q/k/v are computed in fp16; otherwise the parallel per-row convqk kernel is used. |
+| `QE_DN_DEFER` | true (on) | Enables the deferred (stashed, later flushed) DeltaNet state commit path; default on, with the env-set branch allowing env_int("QE_DN_DEFER", true) to override it. |
+| `QE_DN_DEFER1` | 0 | Enables the delta-network defer-1 path as reported by dn_defer1_on(). |
+| `QE_DN_DIRECT` | 1 (on) | Enables the direct DeltaNet state-update path (dn_direct_on); 0 disables it. |
+| `QE_DN_FUSE` | 1 | Enables the fused DeltaNet front end (dn_convqk / dn_convqk_seg fusing conv and qk in one launch) instead of the separate dn_conv + dn_qk path. |
+| `QE_DN_H16` | 0 | Together with QE_DN_CQKW, selects the windowed DeltaNet chunk prep with fp16 q/k/v (dn_convqk_win_kernel<true>) instead of the bf16 windowed or parallel variant. |
+| `QE_DN_PREPF` | 0 | When set, the delta-network chunk prep computes the front end itself without separate qk/cv/gb preparation. |
+| `QE_DN_SCAN2` | 33 (32-column v scan with rolling prefetch) | Selects the v-column layout of the DeltaNet chunk scan kernel: 32 or 16 columns per scan block, 33 = 32 + prefetch (default), 1 = 64-column scan with rolling prefetch, 0 = the master's scan. |
+| `QE_FATAL_EXIT` | 0 | When non-zero, the fatal error handler ends the process with _exit(70) instead of abort(), so no core dump is produced. |
+| `QE_FAULT_AFTER` | 1 | Test fault-injection hook: the (1-based) ordinal of the collective at which the injected fault fires, when QE_FAULT_AFTER_S < 0. |
+| `QE_FAULT_AFTER_S` | -1.0 | Fault-injection watchdog: triggers at the first collective at least this many seconds after the library was loaded (negative = disabled). |
+| `QE_FAULT_KIND` | "ar" (fallback when unset) | Fault-injection test hook: the kind of collective the fault skip applies to (qe_fault_skip skips it only when the kind matches, on QE_FAULT_SKIP_AR_RANK). |
+| `QE_FAULT_SKIP_AR_RANK` | -1 (off) | Rank whose all-reduce of the QE_FAULT_KIND kind is skipped (after QE_FAULT_AFTER steps) for fault injection, via qe_fault_skip(). |
+| `QE_GEMM_DEBUG` | 0 | GEMM debug level: any non-empty value (env_str) prints tile/grid info for the i8, q8a8 and tune runs, and a value >= 2 (env_int) also prints the measured timings of every GEMM tuning candidate. |
+| `QE_GEMM_FORCE` | no default (unset = off; format "ci,ks") | Forces the GEMM tile configuration (tile index ci and k-splits ks), overriding the cost model and the measured per-shape tuning; intended for experiments. |
+| `QE_GEMM_H16` | 1 | Selects the fp16-accumulate (H16) path of the W4 GEMM in gemm_cfg; with it off (0) the W8A8 int8 path is used instead (Q8 weights only have the fp16-accumulate path). |
+| `QE_GEMM_SK_BLOCKS` | 82 | Block count of the persistent grid for stream-K GEMM (82 = all SMs); re-read per call so it can be changed for in-process A/B testing. |
+| `QE_GEMM_SK_WORKERS` | 0 (falls back to blocks / per_sm) | The number of workers the persistent-grid stream-K work decomposition assumes; 0 uses the default of blocks / per_sm. |
+| `QE_GEMM_TUNE` | g_tune_default when unset (true at definition); 1 when set | Turns the GEMM tuning (kernel-choice) machinery on or off; when the variable is unset the runtime-settable g_tune_default wins. |
+| `QE_GEMM_TUNE_REPS` | 7 | Measurement repetitions per candidate when tuning the W4A8 GEMM tile configuration, also recorded in the tune table's setup string; at least 1. |
+| `QE_GEMV_H16` | 1 | Enables the fp16-input W4 GEMV path (gemv_h16_on); 0 disables it. |
+| `QE_GEMV_NW_FORCE` | 0 | When > 0, every W4 GEMV takes exactly that many warps (capped by the unit count and kW4hwMaxWarps), a q27_1card experiment override of the pick_warps rule. |
+| `QE_GEMV_NW_SMALL` | 5 if gemv_h16_on() else 0 | Warp count for small-m GEMVs; defaults to 5 on the fp16-accumulate path, otherwise 0 (the old rule). |
+| `QE_GEMV_PACK` | 1 (off) | Number of tiles per block in the 4-bit GEMV where nw = 1 (1: off; up to 8: a 256-thread block handles several tiles); clamped to 1..8. |
+| `QE_GEMV_RT` | 1 | Requested row-tile size for the padded W4 GEMV (gemv_w4p); used when the tile count is divisible by it, otherwise 1. |
+| `QE_GEMV_WTGT` | 2048 | Target number of resident warps (about 2k on 82 SMs) that pick_warps uses to choose the warp / K-slice split of the W4 GEMV. |
+| `QE_HOST_STAGED` | 1 | For multi-GPU boxes without P2P, enables the host-staged all-reduce (device-side receive/sum rows) instead of the old zero-copy host-mapped path; read the same way in flash.cu for the receive buffers. |
+| `QE_HS_ALLROWS` | 0 | In the host-staged copy-engine all-reduce, moves all rows device-to-host instead of only the rows the peers own (the (ng-1)/ng subset, which is the busier direction of the host path). |
+| `QE_I8_CTR_FUSE` | 1 | Fuses the zeroing of the stream-K counter buffer into the int8 GEMM when the counter buffer is in use. |
+| `QE_I8_GLUQ` | 1 (on) | GLU epilogue quantizes the activations (INT8) for the down GEMM (gemm_i8v_kernel); 0 disables it. |
+| `QE_I8_GRP` | 8 | Size (in token blocks) of a group in the gemm_i8t_kernel tile order so concurrently running blocks share weights and activations in L2; 0/large falls back to 1<<20 (row block fastest). |
+| `QE_LL_NOCLEAR` | 0 (clear on) | If non-zero, disables clearing of the low-latency all-reduce words (c.clear becomes false). |
+| `QE_LSA_FB_NSPLIT` | kLsaFbSplit (clamped to 1..256) | Slices per row of the LSA fallback split kernel (bench knob for how a failing row's scores are split over SMs). |
+| `QE_LSA_FORCE_FALLBACK` | 0 | Bench-only: makes every sampled LSA row take the exact fallback path in the cut kernel. |
+| `QE_PATTN_KSMOOTH` | 0 (off) | K smoothing in prefill attention: replace k with (k - mean over the call) and add q . mean exactly; off because short-prompt KL is slightly worse without it. |
+| `QE_PATTN_KVPRE` | 2 | Windowed precomputed-K/V mode for pattern attention: 2 (default) persistent kernel, 1 one conversion+attention launch pair per window, 0 off. |
+| `QE_PATTN_NW` | 8 | Warps of the attn_pf8_kernel fp8 prefill attention kernel: 8 = 128 rows, 64-key tiles, 1 block/SM; 4 = 64 rows, 32-key tiles, 2 blocks/SM (other values fall back to 8). |
+| `QE_PATTN_PP` | false | Selects the ping-pong prefill attention kernel attn_pp8_kernel (fp16 Q K^T only). |
+| `QE_PATTN_QK8` | -1 (automatic) | Forces the int8 Q K^T score path of prefill attention on (1) or off (0); -1 lets pattn_qk8 decide (with the default QE_PATTN_QK8_MIN=0 that means on). |
+| `QE_PATTN_QK8_MIN` | 0 | When greater than 0, restricts the int8 Q K^T prefill attention to calls whose queries start at position >= n (fp16 Q K^T below); by default (0) int8 is used everywhere unless forced by QE_PATTN_QK8. |
+| `QE_PATTN_SPLITS` | 0 | When non-zero, forces the prefill attention split count, overriding the value computed from the wave cost model. |
+| `QE_PATTN_V2` | 1 | Enables attn_pf8_kernel for fp8 prefill when m >= 128; QE_PATTN_V2=0 uses the 4-warp attn_tc_kernel (the pre-attn_pf8 path, also used for m < 128). |
+| `QE_PKP_CPOS` | 50 | Percentage of ATTN(w) items queued before CONV(w+1) in the persistent windowed prefill attention kernel; the value is copied into the constant symbol s_pkp_cpos. |
+| `QE_PKP_DIAG` | no default (unset = off) | When set, allocates a host-mapped wait state and a watchdog thread that dumps the wait state of attn_pkp_kernel (debug). |
+| `QE_PKP_MIN` | 16384 | Calls whose queries end below this position keep the plain attn_pf8 kernel bit-for-bit; the persistent windowed attention (pkp) kernel takes the rest. |
+| `QE_PKP_SPLITS` | 0 | Forces the split-slot count of the persistent prefill kernel (>= 2 so the combine runs); 0 lets pkp_model pick the best of 2..5. |
+| `QE_PREFILL_INT8_DIRECT` | 0 | Selects the direct int8 prefill GEMM path (stored in g_i8_direct at init). |
+| `QE_PREFILL_INT8_FUSE` | 1 (on) | Fuses the INT8 prequantization of the activations into the producing GEMM for the next W4A8 prefill GEMM; 0 disables the fused path. |
+| `QE_PREFILL_INT8_G` | 64 | Activation group size for prefill int8 GEMMs: a plain number applies to all classes, or 'gu=..,in=..,out=..,down=..,fc=..' sets it per class; only 64/128 pass, anything else maps to 32. |
+| `QE_PREFILL_INT8_KERNEL` | 2 | Selects the INT8 prefill GEMM kernel variant: 2 = gemm_i8v_kernel (default), 1 = gemm_i8t_kernel, 0 = gemm_i8_kernel. |
+| `QE_SKINNY` | 1 | Enables the skinny GEMV kernel for m >= 17 rows on matrices with at least 512 16-row tiles (the regime where it beats gemv_w4); 0 disables it. |
+| `QE_SKINNY_BLOCKS` | kSMs (the device's multiprocessor count) | Block count of the skinny W4 GEMV kernels (skinny_w4 / skinny_w4h); it determines the tiles-per-block value TPB and hence which tiles each block processes. |
+| `QE_SKINNY_MIN_M` | 17 | Minimum number of rows m for the skinny W4 GEMV kernel to be used (together with the >= QE_SKINNY_MIN_TILES 16-row tiles condition). |
+| `QE_SKINNY_MIN_TILES` | 512 | Minimum number of 16-row tiles (n/16) for the skinny W4 kernel to be selected, via the skinny_env (env_int) wrapper. |
+| `QE_SKINNY_S` | 0 (falls back to 4 stages, clamped 3..6) | Number of shared-memory stages for the skinny W4 GEMV kernels; 0 uses the default of 4, nonzero is clamped to 3..6. |
+| `QE_SK_MAXPARTS` | 64 | Upper bound on the K-parts tried in the split-K search for leftover tiles of the persistent GEMM; the value is only used when the variable is set (max(1, value)). |
+| `QE_TEST_TL_OOM` | 0 | Test hook: with n > 0, skips the reserved thread-local blocks and makes the n-th growth of each thread fail once as out of memory. |
+| `QE_W16H_CARVE` | 50 | Shared-memory carveout percentage applied so the w16h (DeltaNet ab) and w4hw (dn_in) GEMV kernels share one carveout; -1 uses the driver default. |
+| `QE_W4HM_ABL` | 0 | Ablation (A_) template parameter of the one-CTA-per-SM W4 half GEMV kernel, set alongside QE_W4HM_S (S stages). |
+| `QE_W4HM_S` | 3 | Shared-memory row parameter S of the W4 H16 mode-5 GEMV kernel (one CTA per SM, whole K, TT tiles); any value other than 2 runs the S=3 variant. |
+| `QE_W4HP` | 1 | Enables the tile-pair warp GEMV path (gemv_w4hx) for 25-32 rows on matrices of at least 352 tiles; 0 falls back to the other GEMV paths. |
+| `QE_W4HX_ABL` | 0 | Selects an ablation variant (1..8, 15) of gemv_w4hx_kernel in the 8x4 launch; 0 (default) runs the base kernel (QE_XA(0)). |
+| `QE_W4HX_HALF` | 32 | Token rows per block (32 or 64) for the w4hp mode-3 GEMV that tiles pairs of 32-row halves. |
+| `QE_W4HX_KS` | 2 | Number of K stages (S) for the mode-4 w4hx GEMV kernel; the shared-memory size scales with S and the kernel is instantiated for S == 3 or 2. |
+| `QE_W4HX_MODE` | -1 (automatic) | Selects the W4 half GEMV kernel mode; negative (default) picks per shape: <=32 rows mode 3, <=320 tiles mode 2, wider mode 0 (staged). |
+| `QE_W4HX_S` | 3 if QE_W4HX_MODE unset, else 4 | The S (staging) parameter of the wide W4 H16 GEMV kernel selection (gemv_w4hx). |
+| `QE_W4HX_TPB` | 4 | Tiles per block (TPB) of the gemv_w4hx kernel in mode 4; the launch uses ceil(tiles / TPB) blocks and the kernel rejects if TPB * warps exceeds 20 or shared memory exceeds 99 KB. |
+| `QE_W4HX_TR` | 8 | Tile-row group count TR of the wide W4 GEMV gemv_w4hx (clamped to 1..kMaxTR), controlling how output tiles are grouped per block. |
+| `QE_W8S` | 1 (on) | Allows the Q8 GEMV to split rows > 32 into independent 32-row calls when the warp pick is 1; 0 disables the split path. |
+| `QE_W8S_WB` | 8 | Warps per block for the 33..64-row batched W8 GEMV; wb_hi == 4 additionally enables a smaller 4-warp kernel variant for 5..6 tiles. |
+| `QE_WD_DEBUG` | no default (unset = off) | When set, the watchdog prints debug lines: the per-rank abort records when an abort happens and the module count and budget at initialization. |
 
 **One or two cards (27B).** Every slot holds its DeltaNet state (on one card about 0.3 GB, the KV pool of about 9K
 tokens). On one card the default `QE_MAX_SEQS=16` starts, but the slots leave each conversation only a small part of
@@ -709,6 +963,26 @@ for its drafter).
 | `--metrics-host` | `127.0.0.1` | address the monitoring port listens on (the Docker image sets `0.0.0.0` inside the container) |
 | `--engine-lib` / `QE_LIB` | `build/libqengine.so` (27B), `build/libqflash.so` (Flash-Next), `build/libqglm.so` (GLM-5.3-Flash), `build_gptoss/libqgptoss.so` (gpt-oss-120B), `build_srv/libqinkling.so` (Inkling-2-Mini); DeepSeek-V4.1-Flash: `QE_DSV4_LIB` | the engine shared library to load |
 | `--disk-cache DIR`, `--disk-cache-gb`, `--persist-idle` | off, `200`, `120` | persistent prompt cache: Qwen3.8-27B writes on the loopback flush endpoint or shutdown (`--disk-cache-gb` and `--persist-idle` do not apply); Flash-Next retains its idle persistence, see [Disk cache](#disk-cache) |
+| `QE_BG_RESERVED_SEQS` | 0 | Number of sequence seats reserved for background-class sequences, read identically in the server scheduler (scheduler.py), metrics (metrics.py) and the engine's pause_for admission logic. |
+| `QE_CACHE_TTL_DEFAULT_S` | 24 * 3600 (86400 s) | TTL in seconds of the "default" x-cache-ttl class for the scheduler's cache TTL map, capped by QE_CACHE_MAX_AGE_S; the engine drops a session's archives once the TTL expires. |
+| `QE_CACHE_TTL_LONG_S` | 604800 (7 * 24 * 3600) | Seconds of the 'long' x-cache-ttl class in the scheduler's cache_ttl_of mapping, after which the engine drops the session's archives (capped by QE_CACHE_MAX_AGE_S). |
+| `QE_DISK_CACHE_GB` | 200 (via --disk-cache-gb default) | GiB size of the disk cache tier; the server sets it from the --disk-cache-gb flag whenever a disk cache is enabled. |
+| `QE_DUMP_PROMPTS` | no default (unset = off; the value is a directory path) | When set to a directory, writes the generated prompt text into a timestamped .txt file in that directory for each request. |
+| `QE_GLM_MODEL` | FAMILIES["glm53-flash"]["default_dir"] | Overrides the GLM-5.3-Flash checkpoint directory used when the model argument is glm or glm53-flash. |
+| `QE_LK_GRAMMAR` | 0 (off) | Enables lookup drafts for grammar-constrained sequences (the longest earlier match of the token history's suffix, <= 32 tokens and >= LK_MIN, proposes the tokens that followed it); the engine's own lookup skips constrained sequences. |
+| `QE_LK_MIN` | 24 | Minimum token length of a token-history suffix match for lookup drafts; read both in the server's grammar-constrained lookup (drafts propose the tokens that followed) and in the engine, where matches shorter than it still run as MTP drafts (k up to 7). |
+| `QE_LOOP_PROF` | 0 (off) | Enables profiling of decode-only scheduler iterations split by named marks, with a summary line each time the server goes idle. |
+| `QE_MAIN_ALARM_TURNS` | 8 | Number of turns before the main agent raises its alarm, used when the alarm_turns argument is None. |
+| `QE_NVML_CACHE_S` | 5 | TTL in seconds of the cached NVML GPU readings in the server's metrics loop. |
+| `QE_PROBE_TIMER` | 0 | Enables timing instrumentation of engine probe calls in the metrics module. |
+| `QE_REQ_PROF` | "0" (off) | Turns on per-streamed-request server-side profiling stamps in the chat handler. |
+| `QE_RUNSH_DEVICES` | empty | Marks that the device list came from run.sh's every-visible-GPU default (the value "all") rather than an explicit request, so inkling_devices does not treat it as an implicit tensor-parallel request. |
+| `QE_SCHED_TRACE` | no default (unset = no trace file) | Path of the file the scheduler opens (line-buffered) and writes one JSON line per scheduling event to. |
+| `QE_STEP_PROF` | "0" (off) | Enables per-step host timing of the single-sequence decode loop, one JSON line per request to QE_STEP_PROF_FILE plus a log summary. |
+| `QE_STEP_PROF_FILE` | "step_prof.jsonl" | JSONL file the step profiler appends its step-timing records to. |
+| `QE_STOP_ROLLBACK` | 2 | Number of tokens the server scheduler rolls back when stopping a request. |
+| `QE_TEST_START_REFUSE` | no default (unset = empty list) | Comma-separated list of start-refusal return codes the test harness injects into _TEST_REFUSE to simulate engine refusals. |
+| `QE_WARMUP` | 1 | Pre-builds the decode graphs at server start so there are no first-use stalls; only the value "0" disables the warm-up. |
 
 Per-request statistics lines, e.g.:
 
@@ -972,6 +1246,11 @@ best.
 | `INK_CACHE_LOG` | off | `1`: one log line per prompt start (archive copy, room, cache source and times) |
 | `INK_BROKEN_EXIT` | `1` | after a device fault the process exits (for a restart); `0` = off-switch |
 | `QE_EXIT_HOOK_S` | `5` | seconds the open requests get to receive their error before the process exits after a device fault |
+| `QE_TP_CHK` | 0 (off) | Every n tensor-parallel collective calls, xor hashes of every collective's sum are compared across ranks; any mismatch is a fatal error (stress gate of the 16 B word format). |
+| `QE_TP_CHK_FAULT` | unset = off | Fault injection for the QE_TP_CHK self-test: on the last rank, once the compare call count reaches the env's value, one bit of collective 7's hash is flipped so the cross-rank hash check reports a mismatch. |
+| `QE_TP_CLEAR` | 1 << 22 (fallback of the getenv ternary, capped at 2^22) | Number of step launches after which all tensor-parallel ranks clear their receive words and step counters (tag-wrap workaround); test override, capped at 2^22. |
+| `QE_TP_PP` | unset = true (on) | Plain-step push collectives: the producer's output pushes its values to the peers, which receive, sum in rank order and apply the conv; QE_TP_PP=0 uses the k_tpar collectives instead. |
+| `QE_TP_W` | no default; unset = empty (use the options' tp weights) | Comma-separated tensor-parallel weights used when no weights were passed in the options. |
 
 The other `INK_*` names the engine reads are kernel variants, self-tests and traces (`INK_TB*`, `INK_TCX*`, `INK_Q8*`,
 `INK_PF*`, `INK_*_CHK`, `INK_PROF`, `INK_VIRTUAL_TP` and similar); they are for engine work, not for serving.
@@ -1255,3 +1534,21 @@ python3 tests/test_grammar.py && python3 tests/test_toolcall_parse.py
 ```
 
 Most other tests need the GPUs and a model (`QE_TEST_MODEL`, `QE_LIB=build/libqflash.so` for Flash-Next).
+
+## Tools and bench environment variables
+
+Environment variables read by the tools (`tools/`) and the benchmark harness (`bench/`), not by the engines or the server:
+
+| variable | default | what it does |
+|---|---|---|
+| `QE_CONV_THREADS` | 6 | Number of torch threads set before converting each layer of the Flash-Next converter (convert_flash_next.py). |
+| `QE_MOCK_MODEL` | no default at the cited line (directory path; the tests fall back to models/Qwen3.8-Flash-Next-QE-INT4) | Model directory used by the mock/server tests; in tools/testkit/inventory.py its mere presence in a test file's text marks that test as needing an (optional) model path. |
+| `QE_NGRAM_EXTERNAL` | unset = off | When set to "1", the converter treats the n-gram embedding table as stored externally and skips the check that the linked n-gram shards are BF16. |
+| `QE_SIM_C0_MS` | 50.0 | Base per-step latency (ms) parameter of the simulated engine used by qe_create. |
+| `QE_SIM_C1_MS` | 0.02 | The c1 coefficient (ms per KV token) of the simulated engine's linear step-cost model t += c0 + c1*kv, used by the simulated qe_create engine. |
+| `QE_SIM_CP_MS` | 0.05 | Per-token compute cost in milliseconds of the simulated (mock) engine model used by the testkit. |
+| `QE_SIM_LOG` | no default (unset = no log) | Testkit simulator: opens this file in append mode and logs engine events (e.g. the create line with pool, slots, max tokens and the c0/c1/cp costs). |
+| `QE_SIM_MAX_T` | 8192 | Maximum sequence length T accepted when creating the simulator model (must be positive). |
+| `QE_SIM_POOL` | 65536 | The pool size (in tokens) of the simulator engine used by the test kit's sim engine (m->pool). |
+| `QE_SIM_SLOTS` | 16 | Number of slots of the simulated engine; values <=0 or above MAX_SLOTS make qe_create return NULL. |
+| `QE_W8Q` | script_dir/../build/qe_w8q (derived from the script path) | Path of the qe_w8q binary used to quantize bf16 matrices to int8 with the engine's own quantize_w8 kernel. |

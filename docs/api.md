@@ -289,6 +289,66 @@ without such strings in their content are tokenized exactly as before.
 **Monitoring.** Live dashboard and Prometheus metrics on `http://127.0.0.1:9393/` (`--metrics-port`), terminal
 monitor `server/qetop.py`. Both show the running version and build in the header (e.g. `QEngine 1.3.6 (build abc1234)`).
 
+**Metrics.** The Prometheus endpoint (`/metrics`) exports these metrics (the dashboard and `qetop` show the same data in other forms).
+
+| metric | type | what it counts |
+|---|---|---|
+| `qengine_active_sequences` | gauge | sequences running |
+| `qengine_archive_restore_hits_total` | labeled counter | archives restored from writable or sibling read-only stores (only when the engine reports archive restores) |
+| `qengine_archive_restore_tier_hits_total` | labeled counter | restores by source and tier, RAM-resident and disk restores (only when the engine reports per-tier restores) |
+| `qengine_archive_restore_tier_tokens_total` | labeled counter | tokens carried by restores by source and tier (only when the engine reports per-tier restores) |
+| `qengine_archive_restore_tokens_total` | labeled counter | tokens carried by restored archives from each source (only when the engine reports archive restores) |
+| `qengine_archive_sibling_indexed` | gauge | sibling arms' read-only archive files currently indexed (QE_DISK_CACHE_READ_DIRS) (only when the engine reports the sibling store) |
+| `qengine_archive_sibling_rescans_total` | counter | idle rescans of the sibling store directories (engine lifetime) (only when the engine reports the sibling store) |
+| `qengine_archive_tier_bytes` | labeled gauge | bytes held by the persistent archive tier (only when the engine reports archive tiers) |
+| `qengine_archive_tier_cap_bytes` | labeled gauge | hard byte cap of the persistent archive tier (only when the engine reports archive tiers) |
+| `qengine_archive_tier_evictions_total` | labeled counter | archive files the tier dropped (LRU, TTL, latest-only, cap) (only when the engine reports archive tiers) |
+| `qengine_archive_tier_objects` | labeled gauge | archive files held by the persistent tier (only when the engine reports archive tiers) |
+| `qengine_background_active_sequences` | gauge | active background sequences |
+| `qengine_bg_reserved_seqs` | gauge | sequence slots reserved for background requests |
+| `qengine_cached_tokens_total` | counter | prompt tokens served from the cache |
+| `qengine_decode_tokens_per_second` | gauge | always |
+| `qengine_dfa_drafts_accepted_total` | counter | block drafts the model accepted (only when the engine reports adaptive stats) |
+| `qengine_dfa_drafts_verified_total` | counter | block drafts those verifications verified (only when the engine reports adaptive stats) |
+| `qengine_dfa_verifications_total` | counter | adaptive DFlash2 block verifications (only when the engine reports adaptive stats) |
+| `qengine_energy_joules_total` | counter | always |
+| `qengine_engine_step_calls_total` | counter | engine step calls since server start (only when QE_PROBE_TIMER is set) |
+| `qengine_engine_step_seconds_total` | counter | only when QE_PROBE_TIMER is set |
+| `qengine_generated_tokens_total` | counter | tokens generated since start |
+| `qengine_gpu_memory_used_bytes` | labeled gauge | only when NVML lists a GPU |
+| `qengine_gpu_power_watts` | labeled gauge | only when NVML lists a GPU |
+| `qengine_gpu_temperature_celsius` | labeled gauge | only when NVML lists a GPU |
+| `qengine_gpu_utilization_percent` | labeled gauge | only when NVML lists a GPU |
+| `qengine_kv_pool_tokens` | gauge | KV pool capacity (tokens) (only when an engine snapshot exists) |
+| `qengine_kv_used_tokens` | gauge | tokens held in the KV pool (only when an engine snapshot exists) |
+| `qengine_mba_drafts_accepted_total` | counter | MTP drafts the model accepted (only when the engine reports adaptive stats) |
+| `qengine_mba_drafts_verified_total` | counter | MTP drafts they verified (only when the engine reports adaptive stats) |
+| `qengine_mba_even_split_drafts_total` | counter | MTP drafts an even split would have verified (only when the engine reports adaptive stats) |
+| `qengine_mba_plans_total` | counter | batched MTP share plans made (only when the engine reports adaptive stats) |
+| `qengine_mba_verifications_total` | counter | shared batched MTP verifications (sequence-steps) (only when the engine reports adaptive stats) |
+| `qengine_parked_interactive_total` | counter | only when an engine snapshot exists |
+| `qengine_parked_seconds_total` | counter | only when an engine snapshot exists |
+| `qengine_prefill_tokens_total` | counter | prompt tokens computed |
+| `qengine_probe_cached_calls_total` | counter | probe_cached calls since server start (only when QE_PROBE_TIMER is set) |
+| `qengine_probe_cached_seconds_total` | counter | only when QE_PROBE_TIMER is set |
+| `qengine_prompt_cache_requests_total` | labeled counter | requests by where their cached prompt prefix came from |
+| `qengine_prompt_tokens_total` | counter | prompt tokens since start |
+| `qengine_queue_wait_seconds` | histogram | time a request waited in the queue before its prefill started", |
+| `qengine_queue_wait_seconds_bucket` | histogram | always |
+| `qengine_queue_wait_seconds_count` | histogram | always |
+| `qengine_queue_wait_seconds_sum` | histogram | always |
+| `qengine_queued_by_class` | labeled gauge | always |
+| `qengine_queued_requests` | gauge | requests waiting |
+| `qengine_reply_end_snapshot_seconds_per_snapshot` | gauge | always |
+| `qengine_reply_end_snapshot_seconds_total` | counter | always |
+| `qengine_reply_end_snapshots_total` | counter | Qwen3.8-27B reply-end DeltaNet snapshots saved |
+| `qengine_requests_by_class_total` | labeled counter | requests by request class since this process started |
+| `qengine_requests_total` | counter | requests since start |
+| `qengine_spec_accepted_tokens_total` | counter | draft tokens the model accepted (MTP and lookup) |
+| `qengine_spec_drafted_tokens_total` | counter | draft tokens verified (MTP and lookup) |
+| `qengine_spec_verify_steps_total` | counter | speculative verify steps (accepted + steps = tokens emitted) |
+| `qengine_thinking_tokens_total` | counter | reasoning tokens generated (requests under the think-budget controller) |
+
 ### Both models: context and the KV archive
 
 - `--max-ctx` (default 262,144) is the context of one conversation; the KV pool of all conversations together is
