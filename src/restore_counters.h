@@ -1,41 +1,77 @@
 #pragma once
-// Archive restore counters (engine lifetime). The aggregate and by-source
-// counters count disk->RAM loads only (the old series meaning); the per-tier
-// counters count every restore, including RAM-resident ones.
-#include <atomic>
+// Archive restore counters (engine lifetime), counted when a restore is
+// applied to a request. Aggregate and source totals are sums across tiers.
 #include <cstddef>
+#include <map>
+#include <mutex>
+#include <string>
 
 namespace qe_restore_count {
 
+struct TierCounts {
+  size_t own_hits = 0, own_tokens = 0;
+  size_t sibling_hits = 0, sibling_tokens = 0;
+};
+
 struct Counters {
-  std::atomic<size_t> hits{0}, tokens{0};
-  std::atomic<size_t> own_hits{0}, own_tokens{0};
-  std::atomic<size_t> sibling_hits{0}, sibling_tokens{0};
-  std::atomic<size_t> own_ram_hits{0}, own_ram_tokens{0};
-  std::atomic<size_t> own_disk_hits{0}, own_disk_tokens{0};
-  std::atomic<size_t> sibling_ram_hits{0}, sibling_ram_tokens{0};
-  std::atomic<size_t> sibling_disk_hits{0}, sibling_disk_tokens{0};
-  size_t count_restore(bool disk, bool sibling, size_t n) {
-    size_t h = 0;
-    if (disk) {
-      h = hits.fetch_add(1, std::memory_order_relaxed) + 1;
-      tokens.fetch_add(n, std::memory_order_relaxed);
-      if (sibling) {
-        sibling_hits.fetch_add(1, std::memory_order_relaxed);
-        sibling_tokens.fetch_add(n, std::memory_order_relaxed);
-      } else {
-        own_hits.fetch_add(1, std::memory_order_relaxed);
-        own_tokens.fetch_add(n, std::memory_order_relaxed);
-      }
-    }
+  mutable std::mutex mu;
+  std::map<std::string, TierCounts, std::less<>> tiers;
+  std::map<std::string, size_t, std::less<>> discarded;
+
+  void count_restore(const std::string& tier, bool sibling, size_t n) {
+    std::lock_guard<std::mutex> lock(mu);
+    auto& c = tiers[tier];
     if (sibling) {
-      (disk ? sibling_disk_hits : sibling_ram_hits).fetch_add(1, std::memory_order_relaxed);
-      (disk ? sibling_disk_tokens : sibling_ram_tokens).fetch_add(n, std::memory_order_relaxed);
+      ++c.sibling_hits;
+      c.sibling_tokens += n;
     } else {
-      (disk ? own_disk_hits : own_ram_hits).fetch_add(1, std::memory_order_relaxed);
-      (disk ? own_disk_tokens : own_ram_tokens).fetch_add(n, std::memory_order_relaxed);
+      ++c.own_hits;
+      c.own_tokens += n;
     }
-    return h;
+  }
+
+  void count_discard(const std::string& reason) {
+    std::lock_guard<std::mutex> lock(mu);
+    ++discarded[reason];
+  }
+
+  void restore_stats(long long* hits, long long* tokens) const {
+    std::lock_guard<std::mutex> lock(mu);
+    *hits = *tokens = 0;
+    for (const auto& [_, c] : tiers) {
+      *hits += c.own_hits + c.sibling_hits;
+      *tokens += c.own_tokens + c.sibling_tokens;
+    }
+  }
+
+  void restore_stats_by_source(long long* own_hits, long long* own_tokens,
+                               long long* sibling_hits, long long* sibling_tokens) const {
+    std::lock_guard<std::mutex> lock(mu);
+    *own_hits = *own_tokens = *sibling_hits = *sibling_tokens = 0;
+    for (const auto& [_, c] : tiers) {
+      *own_hits += c.own_hits;
+      *own_tokens += c.own_tokens;
+      *sibling_hits += c.sibling_hits;
+      *sibling_tokens += c.sibling_tokens;
+    }
+  }
+
+  void restore_stats_for_tier(const std::string& tier, long long* own_hits, long long* own_tokens,
+                              long long* sibling_hits, long long* sibling_tokens) const {
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = tiers.find(tier);
+    const TierCounts empty;
+    const auto& c = it == tiers.end() ? empty : it->second;
+    *own_hits = c.own_hits;
+    *own_tokens = c.own_tokens;
+    *sibling_hits = c.sibling_hits;
+    *sibling_tokens = c.sibling_tokens;
+  }
+
+  void restore_discard_stats(const std::string& reason, long long* count) const {
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = discarded.find(reason);
+    *count = it == discarded.end() ? 0 : (long long)it->second;
   }
 };
 

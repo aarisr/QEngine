@@ -229,11 +229,11 @@ qengine_parked_interactive_total 3
 # HELP qengine_parked_seconds_total interactive sequence seconds parked for background admissions
 # TYPE qengine_parked_seconds_total counter
 qengine_parked_seconds_total 15.5
-# HELP qengine_archive_restore_hits_total archives restored from writable or sibling read-only stores
+# HELP qengine_archive_restore_hits_total archives applied to requests, by source
 # TYPE qengine_archive_restore_hits_total counter
 qengine_archive_restore_hits_total{source="own"} 4
 qengine_archive_restore_hits_total{source="sibling"} 2
-# HELP qengine_archive_restore_tokens_total tokens carried by restored archives from each source
+# HELP qengine_archive_restore_tokens_total tokens restored into requests, by source
 # TYPE qengine_archive_restore_tokens_total counter
 qengine_archive_restore_tokens_total{source="own"} 900
 qengine_archive_restore_tokens_total{source="sibling"} 300

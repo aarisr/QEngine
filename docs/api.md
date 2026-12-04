@@ -196,6 +196,13 @@ On Flash-Next every slot release, archive drop and restore from the archive prin
 seconds idle, where it went and why), and `/api/stats` (`engine.conversations`, also in `qetop`) lists the known
 conversations least recently used first, in a slot or in the archive, so the next one to leave is the first.
 
+Archive restore metrics count a restore once when the archived state is applied to a request; disk loads that are later
+discarded do not count as restores. Prometheus exposes `qengine_archive_restore_tier_hits_total` and
+`qengine_archive_restore_tier_tokens_total` with `source` (`own` or `sibling`) and `tier` labels, including `ram` and
+each configured archive tier. The legacy `qengine_archive_restore_hits_total` and
+`qengine_archive_restore_tokens_total` series sum across all tiers. `qengine_archive_restore_discarded_total` counts
+selected restores that fail to load (`load_failed`) or cannot be applied because the pool has no room (`capacity`).
+
 **Speculative decoding.** MTP drafts plus lookup drafts (when recent tokens repeat an earlier part of the
 conversation, as in file edits); on the 27B the [DFlash2 block drafter](models/qwen3.8-27b.md#dflash2-block-drafter-27b-on-when-it-fits)
 for a conversation that decodes alone. Greedy and sampled outputs keep the model's distribution.

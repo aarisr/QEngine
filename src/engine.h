@@ -237,31 +237,29 @@ public:
     bool pause_for(int n, int cls);
     bool class_admission_allowed(int cls, int reserved) const;
     void background_pause_stats(long long* count, double* seconds) const;
-    // Archive restores by source and storage tier (engine lifetime). The aggregate and by-source
-    // series count disk->RAM loads only (the old meaning); the per-tier series count every restore.
+    // Archive restore counts are recorded once, when an archive is applied to a request.
+    // Aggregate and source totals sum every tier.
     void restore_stats(long long* hits, long long* tokens) const {
-        *hits = (long long)restore_.hits.load(std::memory_order_relaxed);
-        *tokens = (long long)restore_.tokens.load(std::memory_order_relaxed);
+        restore_.restore_stats(hits, tokens);
     }
     void restore_stats_by_source(long long* own_hits, long long* own_tokens, long long* sib_hits,
                                  long long* sib_tokens) const {
-        *own_hits = (long long)restore_.own_hits.load(std::memory_order_relaxed);
-        *own_tokens = (long long)restore_.own_tokens.load(std::memory_order_relaxed);
-        *sib_hits = (long long)restore_.sibling_hits.load(std::memory_order_relaxed);
-        *sib_tokens = (long long)restore_.sibling_tokens.load(std::memory_order_relaxed);
+        restore_.restore_stats_by_source(own_hits, own_tokens, sib_hits, sib_tokens);
     }
+    void restore_stats_for_tier(const char* tier, long long* own_hits, long long* own_tokens,
+                                long long* sib_hits, long long* sib_tokens) const {
+        restore_.restore_stats_for_tier(tier ? tier : "", own_hits, own_tokens, sib_hits, sib_tokens);
+    }
+    void restore_discard_stats(const char* reason, long long* count) const {
+        restore_.restore_discard_stats(reason ? reason : "", count);
+    }
+    // Legacy ABI: the former fixed ram/disk breakdown.
     void restore_stats_by_source_tier(long long* own_ram_hits, long long* own_ram_tokens,
                                       long long* own_disk_hits, long long* own_disk_tokens,
                                       long long* sib_ram_hits, long long* sib_ram_tokens,
                                       long long* sib_disk_hits, long long* sib_disk_tokens) const {
-        *own_ram_hits = (long long)restore_.own_ram_hits.load(std::memory_order_relaxed);
-        *own_ram_tokens = (long long)restore_.own_ram_tokens.load(std::memory_order_relaxed);
-        *own_disk_hits = (long long)restore_.own_disk_hits.load(std::memory_order_relaxed);
-        *own_disk_tokens = (long long)restore_.own_disk_tokens.load(std::memory_order_relaxed);
-        *sib_ram_hits = (long long)restore_.sibling_ram_hits.load(std::memory_order_relaxed);
-        *sib_ram_tokens = (long long)restore_.sibling_ram_tokens.load(std::memory_order_relaxed);
-        *sib_disk_hits = (long long)restore_.sibling_disk_hits.load(std::memory_order_relaxed);
-        *sib_disk_tokens = (long long)restore_.sibling_disk_tokens.load(std::memory_order_relaxed);
+        restore_.restore_stats_for_tier("ram", own_ram_hits, own_ram_tokens, sib_ram_hits, sib_ram_tokens);
+        restore_.restore_stats_for_tier("disk", own_disk_hits, own_disk_tokens, sib_disk_hits, sib_disk_tokens);
     }
     // Scheduling value of a slot's conversation (0 = finished subagent, 1 = normal, 2 = the main
     // thread): logs and slot_info only; no eviction, archive, pin, snapshot or pause order reads it
@@ -816,6 +814,7 @@ private:
     int read_archive_file(const std::string& path, bool read_only, int tier, time_t now, KvArchive& a, time_t* mtime);
     size_t disk_budget_ = 0;  // the largest tier cap: a file bigger than it is never planned
     qe_restore_count::Counters restore_;
+    size_t restore_logged_ = 0;  // the first restores are logged even without the pool log
     struct DiskJob {
         std::shared_ptr<Bufs> ram;
         std::vector<size_t> sizes;

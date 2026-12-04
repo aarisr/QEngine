@@ -3393,11 +3393,7 @@ bool Engine::disk_wait_idle_until(double until_s) {
 
 // Bring an archive into host memory; false: unreadable (the entry is dropped by the caller).
 bool Engine::archive_load(KvArchive& a) {
-    auto count_restore = [&](bool disk) { return restore_.count_restore(disk, a.disk_readonly, (size_t)a.n); };
-    if (a.ram) {
-        count_restore(false);
-        return true;
-    }
+    if (a.ram) return true;
     if (a.path.empty()) return false;
     {
         std::unique_lock<std::mutex> l(a.disk->mu);
@@ -3443,8 +3439,7 @@ bool Engine::archive_load(KvArchive& a) {
     ram_make_room(a.total, a.prio);
     a.ram = bufs;
     archive_used_ += a.total;
-    const size_t hits = count_restore(true);
-    if (pool_log_ || hits <= 3) printf("disk cache restore hit %zu: %d tokens\n", hits, a.n), fflush(stdout);
+    if (pool_log_) printf("disk cache restored to host RAM: %d tokens\n", a.n), fflush(stdout);
     return true;
 }
 
@@ -4564,6 +4559,7 @@ int Engine::start_begin(const int* ids, int n, int k, unsigned long long affinit
     int best_src = -1, best_pos = 0, best_cost = 0, best_sub = -1, pre = -1;
     KvArchive* best_arch = nullptr;
     const KvArchive* host_pre = nullptr;  // pinned host copy of the archive's prefix rows
+    bool arch_resident = false;           // the chosen archive was already in host RAM
     // the archives restored from stay until the copy is done: materialize_prefix / ensure_cap
     // may evict other slots, whose archiving makes room by dropping (or superseding) archives
     struct Hold {
@@ -4611,7 +4607,9 @@ int Engine::start_begin(const int* ids, int n, int k, unsigned long long affinit
                 for (size_t si = 0; si < a.subs.size(); si++)
                     if (a.subs[si] <= l) consider(a.subs[si], c, nullptr, -1, &a, si);
         }
+        arch_resident = best_arch && best_arch->ram;  // before the load: served from host RAM
         if (best_arch && !archive_load(*best_arch)) {  // unreadable file: forget it, recompute
+            restore_.count_discard("load_failed");
             for (auto it = archives_.begin(); it != archives_.end(); ++it)
                 if (&*it == best_arch) { drop_archive(it); break; }
             best = nullptr;
@@ -4734,6 +4732,7 @@ int Engine::start_begin(const int* ids, int n, int k, unsigned long long affinit
             use_slot(prev_cur);
             resync(seqs_[prev_cur], prev_cur);
         }
+        if (mode == ARCH || mode == ATTACH) restore_.count_discard("capacity");
         return -1;
     }
     // LSA: the decided reattach, now that the layout is final (not onto a shared prefix: LSA runs dense there, and the
@@ -4793,6 +4792,12 @@ int Engine::start_begin(const int* ids, int n, int k, unsigned long long affinit
     if (mode == ARCH && hint > 0 && from == hint && hint < n && !best_arch->pinned) pin_prefix(slot, from, affinity);
     last_copied_ = (mode == OTHER || mode == ATTACH || mode == ARCH) ? from : 0;
     last_from_archive_ = mode == ATTACH || mode == ARCH;
+    if (last_from_archive_) {
+        const char* tier = arch_resident || best_arch->path.empty() ? "ram" : store_.tier(best_arch->tier).name.c_str();
+        restore_.count_restore(tier, best_arch->disk_readonly, (size_t)from);
+        if (pool_log_ || ++restore_logged_ <= 3)
+            printf("restored from archive (tier %s): %d tokens\n", tier, from), fflush(stdout);
+    }
     const auto t5 = now();
     last_reused_ = from;
     if (timing)
