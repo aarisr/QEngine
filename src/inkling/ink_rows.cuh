@@ -393,9 +393,7 @@ __global__ void k_accept(const int* toks, const int* arg, int nr, int* accp, int
     const int z = threadIdx.x;
     if (z >= nseg) return;
     const int f = rt[RT_FIRST + z], end = z + 1 < nseg ? rt[RT_FIRST + z + 1] : nr;
-    int m = 0;
-    while (f + m + 1 < end && toks[f + m + 1] == arg[f + m] && arg[f + m] != stop) m++;
-    accp[z] = m;
+    accp[z] = accept_len(toks, arg, f, end, stop);
 }
 
 // ---- verify rows, warp per row (exact by construction: the one-step kernels' code with the row's x / y)
