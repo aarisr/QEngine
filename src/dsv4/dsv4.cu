@@ -43,6 +43,7 @@
 #include "gguf_fxl.cuh"  // [dsv4-pf10-fxl]
 #include "draft_gpu.cuh"  // R22 [dsv4-r22-dmoe8]
 #include "dsv4_sample.h"  // release prep [dsv4-rel-sample]
+#include "dsv4_spec_policy.h"   // the spec-decode decisions (CPU-testable header)
 #include "gguf_iq.h"
 #include "gguf_reader.h"
 #include <cuda_profiler_api.h>
@@ -12007,24 +12008,16 @@ static void rollback(Engine* E, int L) {
     DCHECK(L >= E->cone_min, "rollback to %d inside a coned prefill (valid from %d): re-prefill needed", L, E->cone_min);
     const int srcs[4] = {2, 8, 14, 20};
     for (int si = 0; si < 4; si++) {
-        if (ratio_of(srcs[si]) == 1) {
-            E->tc[si] = std::min(E->tc[si], L);
-            continue;
-        }
-        E->tc[si] = std::min(E->tc[si], L / 2);
-        int odd = L % 2;
-        if (odd && E->tail_n[si] == 1 && E->sv_base[si] + E->sv_m[si] - 1 == L - 1) {
-            E->tail_n[si] = 1;   // the tail already holds position L - 1
-            continue;
-        }
-        E->tail_n[si] = odd;
-        if (odd) {
-            int row = L - 1 - E->sv_base[si];
-            DCHECK(row >= 0 && row < E->sv_m[si], "rollback: source %d row %d of %d", srcs[si], row, E->sv_m[si]);
+        const dsv4spec::RollbackPlan plan =
+            dsv4spec::rollback_plan(L, ratio_of(srcs[si]), E->tc[si], E->tail_n[si], E->sv_base[si], E->sv_m[si]);
+        E->tc[si] = plan.tc;
+        E->tail_n[si] = plan.tail_n;
+        if (plan.copy) {   // the odd L: the tail takes the sv row of position L - 1
+            DCHECK(plan.copy_row >= 0 && plan.copy_row < E->sv_m[si], "rollback: source %d row %d of %d", srcs[si], plan.copy_row, E->sv_m[si]);
             Card& c = E->cards[E->L[srcs[si]].card];
             DCK(cudaSetDevice(c.dev));
-            DCK(cudaMemcpyAsync(c.tail_kv[si], c.sv_kv[si] + (size_t)row * HD, HD * 4, cudaMemcpyDeviceToDevice, c.st));
-            DCK(cudaMemcpyAsync(c.tail_sc[si], c.sv_sc[si] + (size_t)row * HD, HD * 4, cudaMemcpyDeviceToDevice, c.st));
+            DCK(cudaMemcpyAsync(c.tail_kv[si], c.sv_kv[si] + (size_t)plan.copy_row * HD, HD * 4, cudaMemcpyDeviceToDevice, c.st));
+            DCK(cudaMemcpyAsync(c.tail_sc[si], c.sv_sc[si] + (size_t)plan.copy_row * HD, HD * 4, cudaMemcpyDeviceToDevice, c.st));
         }
     }
     E->toks.resize(L);
@@ -12743,17 +12736,14 @@ int decode_spec(Engine* E, int t, std::vector<int>& out, StepTimes* tm, int cap)
     int lk[MAXR];
     int nlk = (E->lk_hold > 0 ? (E->lk_hold--, 0) : lookup_find(E, t, lk, MAXR - 1));   // (host only)
     if (g_dacc) nlk = 0;
-    if (E->pos + nlk + 1 + 5 > E->o.maxctx) nlk = 0;
+    if (!dsv4spec::spec_room(E->pos, nlk, E->o.maxctx)) nlk = 0;
     if (E->cap_spec) {   // R19 [dsv4-r19-gahead]: the capture kicked in draft_block is kept only for a one-row graph step
         bool one = E->o.dspark_adapt && E->ds_plain && !nlk;
         if (!one && E->have_draft && !nlk) {   // the same gate as below: no confident draft = a one-row step
-            const int n0 = std::max(1, std::min(5, E->o.dspark_n));
-            float cp = 1.f;
+            const int n0 = dsv4spec::block_cap(E->o.dspark_n);
             int k = 0;
             if (g_dssel) k = ds_len(E, n0);   // R20 (the same rule as below)
-            else if (E->o.dspark_tau > 0)
-                while (k < n0 && (cp *= 1.f / (1.f + expf(-E->dconf[k]))) >= E->o.dspark_tau) k++;
-            else k = n0;
+            else k = dsv4spec::conf_len(E->dconf, n0, E->o.dspark_tau);
             one = k == 0;
         }
         if (!one) E->cap_cancel.store(true, std::memory_order_release);
@@ -12791,8 +12781,8 @@ int decode_spec(Engine* E, int t, std::vector<int>& out, StepTimes* tm, int cap)
     DCHECK(t >= 0 && t < V, "token id %d", t);
     ns_tick();
     NvR nv_pass("spec pass");
-    int nd = std::max(1, std::min(5, E->o.dspark_n));
-    if (E->pos + nd + 1 + 5 > E->o.maxctx) {   // no room for a block: plain steps (the draft window goes stale)
+    int nd = dsv4spec::block_cap(E->o.dspark_n);
+    if (!dsv4spec::spec_room(E->pos, nd, E->o.maxctx)) {   // no room for a block: plain steps (the draft window goes stale)
         out.push_back(decode_i(E, t, tm, true));   // R19 (review r18 N2): mem_guard / ns_tick ran above
         E->have_draft = false;
         return 1;
@@ -12807,22 +12797,17 @@ int decode_spec(Engine* E, int t, std::vector<int>& out, StepTimes* tm, int cap)
         }
         for (int j = 0; j < nd; j++) pc[j] = 1.f / (1.f + expf(-E->dconf[j]));
         if (g_dssel) nd = ds_len(E, nd);   // R20 [dsv4-r20-dssel]
-        else if (E->o.dspark_tau > 0) {   // confidence-gated block length
-            float cp = 1.f;
-            int k = 0;
-            while (k < nd && (cp *= pc[k]) >= E->o.dspark_tau) k++;
-            nd = k;
-        }
+        else nd = dsv4spec::conf_len(E->dconf, nd, E->o.dspark_tau);   // confidence-gated block length
         if (g_dacc) nd = 0;   // R22: one-row steps, a full block at every position
     } else {
         nd = 0;
         if (E->mh_n) draft_window(E);
     }
     // R17: the lookup's drafts instead of DSpark's when they are longer and agree on the first token
-    const bool use_lk = nlk > nd && (nd == 0 || lk[0] == E->drafts[0]);
+    const bool use_lk = dsv4spec::use_lookup(nlk, nd, lk[0], E->drafts[0]);
     const int* dd = use_lk ? lk : E->drafts;
     if (use_lk) nd = nlk;
-    if (cap > 0) nd = std::min(nd, cap - 1);   // [dsv4-dec3-cap] (review dec3 L1): a shorter block, honest statistics
+    nd = dsv4spec::cap_len(nd, cap);   // [dsv4-dec3-cap] (review dec3 L1): a shorter block, honest statistics
     if (nd == 0 && E->graph) {   // R17: nothing to verify: a one-row step through the step graph
         const int r = decode_i(E, t, tm, true);   // (R18 L2: mem_guard / ns_tick already done above)
         out.push_back(r);
@@ -12887,7 +12872,7 @@ int decode_spec(Engine* E, int t, std::vector<int>& out, StepTimes* tm, int cap)
         for (int j = 0; j <= a; j++) g[j] = E->h_emit[1 + j];
     } else {
     head_rows(E, 0, R, g, nullptr, nullptr);
-    while (a < nd && dd[a] == g[a]) a++;
+    a = dsv4spec::accept_greedy(dd, g, nd);
     }
     auto t2 = clk::now();
     if (use_lk) {
@@ -12899,8 +12884,7 @@ int decode_spec(Engine* E, int t, std::vector<int>& out, StepTimes* tm, int cap)
         g_conf[b][0]++;
         g_conf[b][1] += a > j;
     }
-    for (int j = 0; j < a; j++)   // review r6 H1: stop at the first EOS (nothing after it is output or kept)
-        if (g[j] == EOS) { a = j; break; }
+    a = dsv4spec::eos_cut(g, a, EOS);   // review r6 H1: stop at the first EOS (nothing after it is output or kept)
     for (int j = 0; j <= a; j++) out.push_back(g[j]);
     if (E->o.dyn) {   // rows 0..a are real positions; the rejected rows never feed the tier
         const auto tcm = clk::now();
