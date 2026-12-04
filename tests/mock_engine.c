@@ -473,3 +473,16 @@ void qe_restore_stats_by_source_tier(void* e, long long* own_ram_hits, long long
     *sib_disk_hits = 0;
     *sib_disk_tokens = 0;
 }
+void qe_restore_stats_for_tier(void* e, const char* tier, long long* own_hits, long long* own_tokens,
+                               long long* sib_hits, long long* sib_tokens) {
+    (void)e;
+    const int ram = tier && tier[0] == 'r' && tier[1] == 'a' && tier[2] == 'm' && tier[3] == '\0';
+    *own_hits = ram ? rs_or_h : rs_od_h;
+    *own_tokens = ram ? rs_or_t : rs_od_t;
+    *sib_hits = *sib_tokens = 0;
+}
+void qe_restore_discard_stats(void* e, const char* reason, long long* count) {
+    (void)e;
+    (void)reason;
+    *count = 0;
+}

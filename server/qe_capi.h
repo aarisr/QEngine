@@ -200,7 +200,13 @@ void qe_draft_stats(void* e, int slot, long long* out);
 void qe_adapt_stats(void* e, long long* out);
 void qe_restore_stats(void* e, long long* hits, long long* tokens);  // archive restore counters since the start: total hits and tokens
 void qe_restore_stats_by_source(void* e, long long* own_hits, long long* own_tokens, long long* sib_hits, long long* sib_tokens);  // the same split own vs sibling arm
-void qe_restore_stats_by_source_tier(void* e, long long* own_ram_hits, long long* own_ram_tokens, long long* own_disk_hits, long long* own_disk_tokens, long long* sib_ram_hits, long long* sib_ram_tokens, long long* sib_disk_hits, long long* sib_disk_tokens);  // the same split by source (own / sibling) and tier (ram / disk)
+void qe_restore_stats_for_tier(void* e, const char* tier, long long* own_hits, long long* own_tokens,
+                               long long* sib_hits, long long* sib_tokens);  // source split for any configured tier
+void qe_restore_discard_stats(void* e, const char* reason, long long* count);  // selected restore attempts discarded
+void qe_restore_stats_by_source_tier(void* e, long long* own_ram_hits, long long* own_ram_tokens,
+                                     long long* own_disk_hits, long long* own_disk_tokens,
+                                     long long* sib_ram_hits, long long* sib_ram_tokens,
+                                     long long* sib_disk_hits, long long* sib_disk_tokens);  // legacy fixed-tier split
 void qe_sibling_stats(void* e, long long* indexed, long long* rescans);  // the sibling (read-only) store: archives indexed, idle rescans done
 
 #ifdef __cplusplus

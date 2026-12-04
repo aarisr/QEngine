@@ -533,26 +533,34 @@ class Metrics:
         out = []
         if all(key in arch for key in ("restore_hits_own", "restore_hits_sibling",
                                        "restore_tokens_own", "restore_tokens_sibling")):
-            out.append("# HELP qengine_archive_restore_hits_total archives restored from writable or sibling read-only stores\n"
+            out.append("# HELP qengine_archive_restore_hits_total archives applied to requests, by source\n"
                        "# TYPE qengine_archive_restore_hits_total counter")
             out.append(f'qengine_archive_restore_hits_total{{source="own"}} {arch["restore_hits_own"]}')
             out.append(f'qengine_archive_restore_hits_total{{source="sibling"}} {arch["restore_hits_sibling"]}')
-            out.append("# HELP qengine_archive_restore_tokens_total tokens carried by restored archives from each source\n"
+            out.append("# HELP qengine_archive_restore_tokens_total tokens restored into requests, by source\n"
                        "# TYPE qengine_archive_restore_tokens_total counter")
             out.append(f'qengine_archive_restore_tokens_total{{source="own"}} {arch["restore_tokens_own"]}')
             out.append(f'qengine_archive_restore_tokens_total{{source="sibling"}} {arch["restore_tokens_sibling"]}')
+        tiers = arch.get("restore_tiers") or []
         tier_keys = tuple(f"restore_{kind}_{source}_{tier}" for source in ("own", "sibling")
-                          for tier in ("ram", "disk") for kind in ("hits", "tokens"))
-        if all(key in arch for key in tier_keys):
-            out.append("# HELP qengine_archive_restore_tier_hits_total restores by source and tier, RAM-resident and disk restores\n"
+                          for tier in tiers for kind in ("hits", "tokens"))
+        if tiers and all(key in arch for key in tier_keys):
+            out.append("# HELP qengine_archive_restore_tier_hits_total applied restores by source and configured tier\n"
                        "# TYPE qengine_archive_restore_tier_hits_total counter")
-            out.append("# HELP qengine_archive_restore_tier_tokens_total tokens carried by restores by source and tier\n"
+            out.append("# HELP qengine_archive_restore_tier_tokens_total tokens restored by source and configured tier\n"
                        "# TYPE qengine_archive_restore_tier_tokens_total counter")
             for source in ("own", "sibling"):
-                for tier in ("ram", "disk"):
+                for tier in tiers:
                     labels = f'source="{source}",tier="{tier}"'
                     out.append(f'qengine_archive_restore_tier_hits_total{{{labels}}} {arch[f"restore_hits_{source}_{tier}"]}')
                     out.append(f'qengine_archive_restore_tier_tokens_total{{{labels}}} {arch[f"restore_tokens_{source}_{tier}"]}')
+        discard_reasons = ("load_failed", "capacity")
+        if all(f"restore_discarded_{reason}" in arch for reason in discard_reasons):
+            out.append("# HELP qengine_archive_restore_discarded_total archive restores discarded before application, by reason\n"
+                       "# TYPE qengine_archive_restore_discarded_total counter")
+            for reason in discard_reasons:
+                out.append(f'qengine_archive_restore_discarded_total{{reason="{reason}"}} '
+                           f'{arch[f"restore_discarded_{reason}"]}')
         if "sibling_indexed" in arch:
             out.append(self._series("archive_sibling_indexed", arch["sibling_indexed"],
                                      "sibling arms' read-only archive files currently indexed (QE_DISK_CACHE_READ_DIRS)"))

@@ -292,6 +292,13 @@ void qe_restore_stats_by_source_tier(void* e, long long* own_ram_hits, long long
     ((Engine*)e)->restore_stats_by_source_tier(own_ram_hits, own_ram_tokens, own_disk_hits, own_disk_tokens,
                                                sib_ram_hits, sib_ram_tokens, sib_disk_hits, sib_disk_tokens);
 }
+void qe_restore_stats_for_tier(void* e, const char* tier, long long* own_hits, long long* own_tokens,
+                               long long* sib_hits, long long* sib_tokens) {
+    ((Engine*)e)->restore_stats_for_tier(tier, own_hits, own_tokens, sib_hits, sib_tokens);
+}
+void qe_restore_discard_stats(void* e, const char* reason, long long* count) {
+    ((Engine*)e)->restore_discard_stats(reason, count);
+}
 void qe_sibling_stats(void* e, long long* indexed, long long* rescans) { ((Engine*)e)->sibling_stats(indexed, rescans); }
 // [q27-park-c] park / unpark a decoding sequence beyond the seats (engine.h)
 int qe_park(void* e, int slot) { QE_STEP_CALL; return ((Engine*)e)->park(slot); }

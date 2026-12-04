@@ -93,7 +93,8 @@ SIGS = {
     "qe_pool_counters": (None, [c_void_p, P_i64]),
     "qe_restore_stats": (None, [c_void_p, P_i64, P_i64]),
     "qe_restore_stats_by_source": (None, [c_void_p, P_i64, P_i64, P_i64, P_i64]),
-    "qe_restore_stats_by_source_tier": (None, [c_void_p, P_i64, P_i64, P_i64, P_i64, P_i64, P_i64, P_i64, P_i64]),
+    "qe_restore_stats_for_tier": (None, [c_void_p, ctypes.c_char_p, P_i64, P_i64, P_i64, P_i64]),
+    "qe_restore_discard_stats": (None, [c_void_p, ctypes.c_char_p, P_i64]),
     "qe_sibling_stats": (None, [c_void_p, P_i64, P_i64]),
     "qe_class_admission_allowed": (c_int, [c_void_p, c_int, c_int]),
     "qe_watch_stops": (None, [c_void_p, c_int, c_int]),
@@ -796,12 +797,12 @@ class Engine(SteeringMixin):  # + steer_info / set_steering / capture (server/st
         return count[0], seconds[0]
 
     def _restore_stats(self):
-        """Archive restore counters: total hits and tokens, plus the per-source split when the library has it."""
+        """Archive restore counters: applied restores and discarded attempts, when supported by the library."""
         restore_hits = (ctypes.c_longlong * 1)()
         restore_tokens = (ctypes.c_longlong * 1)()
         if "qe_restore_stats" in self.fns:
             self.lib.qe_restore_stats(self.h, restore_hits, restore_tokens)
-        restore_source = {}
+        restore_source: dict[str, object] = {}
         if "qe_restore_stats_by_source" in self.fns:
             own_hits = (ctypes.c_longlong * 1)()
             own_tokens = (ctypes.c_longlong * 1)()
@@ -811,14 +812,21 @@ class Engine(SteeringMixin):  # + steer_info / set_steering / capture (server/st
             restore_source = {"restore_hits_own": int(own_hits[0]), "restore_tokens_own": int(own_tokens[0]),
                               "restore_hits_sibling": int(sibling_hits[0]),
                               "restore_tokens_sibling": int(sibling_tokens[0])}
-            if "qe_restore_stats_by_source_tier" in self.fns:
-                counters = [(ctypes.c_longlong * 1)() for _ in range(8)]
-                self.lib.qe_restore_stats_by_source_tier(self.h, *counters)
-                for source in ("own", "sibling"):
-                    for tier in ("ram", "disk"):
-                        i = (0 if source == "own" else 4) + (0 if tier == "ram" else 2)
+            if "qe_restore_stats_for_tier" in self.fns:
+                tiers = list(dict.fromkeys(["ram", *(t["tier"] for t in self.tier_stats())]))
+                restore_source["restore_tiers"] = tiers
+                for tier in tiers:
+                    counters = [(ctypes.c_longlong * 1)() for _ in range(4)]
+                    self.lib.qe_restore_stats_for_tier(
+                        self.h, tier.encode(), *counters)
+                    for source, i in (("own", 0), ("sibling", 2)):
                         restore_source[f"restore_hits_{source}_{tier}"] = int(counters[i][0])
                         restore_source[f"restore_tokens_{source}_{tier}"] = int(counters[i + 1][0])
+            if "qe_restore_discard_stats" in self.fns:
+                for reason in ("load_failed", "capacity"):
+                    count = (ctypes.c_longlong * 1)()
+                    self.lib.qe_restore_discard_stats(self.h, reason.encode(), count)
+                    restore_source[f"restore_discarded_{reason}"] = int(count[0])
         return int(restore_hits[0]), int(restore_tokens[0]), restore_source
 
     def _sibling_stats(self):
