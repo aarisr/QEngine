@@ -20,9 +20,10 @@
 #include <algorithm>
 #include <cmath>
 
+#include "dflash_dims.h"
 namespace qe_dfa {
 
-constexpr int kDepth = 7;  // the block drafter's drafts per step (kDflDrafts)
+constexpr int kDepth = kDflDrafts;  // the block drafter's drafts per step
 
 // decayed acceptance counts per depth: depth i is tried only if drafts 1..i-1 were accepted, and only tried depths
 // decay (a depth not verified lately keeps its last estimate)

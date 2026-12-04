@@ -9,12 +9,12 @@
 #include <vector>
 
 #include "model.h"
+#include "dflash_host.h"
 
 namespace {
 constexpr int kTapLayers[kDflTaps] = {5, 19, 33, 47, 61};
 constexpr float kEps = 1e-6f;
 constexpr int kQkv = (kDflNq + 2 * kDflNkv) * kDflHd;  // 6144
-constexpr int kInter = 17408;
 constexpr int kCtxRows = 16;  // context rows per GEMV pass (XH scratch of mm4 holds 64 x 10240 halves)
 
 uint16_t f16_to_bf16(uint16_t h) {
@@ -87,69 +87,11 @@ struct Worker::Dfl {
     size_t ring_bytes = 0, wbytes = 0;
 };
 
-size_t Worker::dfl_weight_bytes(const SafeTensors& st, int ngpu) {
-    // the MLP is split over the cards (QE_DF_TP=1, dfl_load): the largest card's share (review L9)
-    const bool tp = ngpu > 1 && env_int("QE_DF_TP", 1) != 0;
-    const double mlp = tp ? (double)((kInter / 128 + ngpu - 1) / ngpu) * 128 / kInter : 1.0;
-    size_t b = 0;
-    for (int l = 0; l < kDflLayers; l++) {
-        const std::string p = "layers." + std::to_string(l) + ".";
-        for (const char* n : {"self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj"})
-            b += st.get(p + n + ".weight_packed").nbytes + st.get(p + n + ".weight_scale").nbytes;
-        for (const char* n : {"mlp.gate_proj", "mlp.up_proj", "mlp.down_proj"})
-            b += (size_t)(mlp * (st.get(p + n + ".weight_packed").nbytes + st.get(p + n + ".weight_scale").nbytes));
-        const size_t kp = st.get(p + "attention_conv.kernel_projection.weight").nbytes + st.get(p + "mlp_conv.kernel_projection.weight").nbytes;
-        b += env_int("QE_DF_KP8", 1) ? kp / 2 + kp / 128 : kp;  // INT8 + group scales
-    }
-    b += st.get("fc.weight_packed").nbytes + st.get("fc.weight_scale").nbytes;
-    b += st.get("candidate_selector.hidden_projection.weight").nbytes;
-    return b + ((size_t)kChunk * kDflTaps * kDflHid * 2) + ((size_t)96 << 20);  // tap buffer + small buffers
-}
+size_t Worker::dfl_weight_bytes(const SafeTensors& st, int ngpu) { return qe_dfl::weight_bytes(st, ngpu); }
 
-std::string Worker::dfl_schema(const SafeTensors& st, int vocab) {
-    auto chk = [&](const std::string& n, std::vector<long long> shape, std::initializer_list<const char*> dt) -> std::string {
-        if (!st.has(n)) return "missing tensor " + n;
-        const TensorInfo& t = st.get(n);
-        bool ok = false;
-        for (const char* x : dt) ok |= t.dtype == x;
-        if (!ok) return n + ": dtype " + t.dtype;
-        if (shape.size() != t.shape.size()) return n + ": rank " + std::to_string(t.shape.size());
-        for (size_t i = 0; i < shape.size(); i++)
-            if (shape[i] >= 0 ? t.shape[i] != shape[i] : t.shape[i] < -shape[i]) return n + ": shape dim " + std::to_string(i) + " = " + std::to_string(t.shape[i]);
-        return "";
-    };
-    auto w4 = [&](const std::string& n, long long rows, long long k) {
-        std::string e = chk(n + ".weight_packed", {rows, k / 8}, {"I32"});
-        return e.empty() ? chk(n + ".weight_scale", {rows, k / 128}, {"F16", "BF16"}) : e;
-    };
-    const long long H = kDflHid;
-    std::vector<std::string> errs = {
-        w4("fc", H, kDflTaps * H), chk("hidden_norm.weight", {H}, {"BF16"}), chk("norm.weight", {H}, {"BF16"}),
-        chk("candidate_selector.hidden_projection.weight", {kDflRank, H}, {"BF16"}),
-        chk("candidate_selector.predecessor_codebook", {-(long long)vocab, kDflRank}, {"BF16"}),
-        chk("candidate_selector.successor_codebook", {-(long long)vocab, kDflRank}, {"BF16"})};
-    for (int l = 0; l < kDflLayers; l++) {
-        const std::string p = "layers." + std::to_string(l) + ".";
-        for (const char* n : {"input_layernorm.weight", "post_attention_layernorm.weight"}) errs.push_back(chk(p + n, {H}, {"BF16"}));
-        for (const char* n : {"self_attn.q_norm.weight", "self_attn.k_norm.weight"}) errs.push_back(chk(p + n, {kDflHd}, {"BF16"}));
-        for (const char* n : {"attention_conv.base_kernel", "mlp_conv.base_kernel"}) errs.push_back(chk(p + n, {2, 2, H}, {"BF16"}));
-        for (const char* n : {"attention_conv.kernel_projection.weight", "mlp_conv.kernel_projection.weight"})
-            errs.push_back(chk(p + n, {kDflKp, H}, {"BF16"}));
-        errs.push_back(w4(p + "self_attn.q_proj", kDflNq * kDflHd, H));
-        errs.push_back(w4(p + "self_attn.k_proj", kDflNkv * kDflHd, H));
-        errs.push_back(w4(p + "self_attn.v_proj", kDflNkv * kDflHd, H));
-        errs.push_back(w4(p + "self_attn.o_proj", H, kDflNq * kDflHd));
-        errs.push_back(w4(p + "mlp.gate_proj", kInter, H));
-        errs.push_back(w4(p + "mlp.up_proj", kInter, H));
-        errs.push_back(w4(p + "mlp.down_proj", H, kInter));
-    }
-    if (st.has("layers." + std::to_string(kDflLayers) + ".input_layernorm.weight")) errs.push_back("more than 5 layers");
-    for (auto& e : errs)
-        if (!e.empty()) return e;
-    return "";
-}
+std::string Worker::dfl_schema(const SafeTensors& st, int vocab) { return qe_dfl::schema(st, vocab); }
 
-size_t Worker::dfl_ring_bytes() const { return (size_t)kDflLayers * 2 * kDflRing * kDflNkv * kDflHd * 2 + kDflRing * 4; }
+size_t Worker::dfl_ring_bytes() const { return qe_dfl::ring_bytes(); }
 
 // a compressed-tensors W4A16 matrix (rows [r0, r1) of several tensors concatenated, columns [c0, c1)) with fp16 group
 // scales -> our W4 layout
