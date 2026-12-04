@@ -66,7 +66,7 @@ for name in \
     host_pressure_unit slot_state_window_unit live_prefix_unit live_prefix_layout_unit \
     live_prefix_driver_unit gemm_tune_key_unit idle_poll_unit archive_map_unit \
     archive_store_policy_unit archive_tiers_unit archive_tier_budget_unit restore_counters_unit kv_arith_unit q8_layout_unit env_unit graph_oom_unit \
-    guard_rule_unit host_budget_unit kv_evict_unit archive_tiers_properties df_adapt_properties; do
+    guard_rule_unit host_budget_unit kv_evict_unit archive_tiers_properties df_adapt_properties steer_unit; do
     build_run "$name"
 done
 build_run load_drop_unit /r/src/safetensors.cpp
